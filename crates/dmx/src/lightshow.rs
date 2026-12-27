@@ -646,7 +646,92 @@ pub struct PadInfo {
     /// Color sugerido en formato CSS cuando aplica.
     #[serde(default)]
     pub color: Option<String>,
+    /// `true` si el pad fue creado por el usuario y guardado en el launchpad.
+    #[serde(default)]
+    pub custom: bool,
 }
+
+/// Movimiento personalizado creado desde el constructor y guardado en el launchpad.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CustomMovement {
+    /// Identificador (`custom.mov...`).
+    pub id: String,
+    /// Nombre visible.
+    pub label: String,
+    /// Forma: circle, oval, square, triangle, diamond, infinity, side_by_side, zigzag.
+    pub shape: String,
+    /// Amplitud horizontal 0..1.
+    #[serde(default = "default_shape_size")]
+    pub width: f32,
+    /// Amplitud vertical 0..1.
+    #[serde(default = "default_shape_size")]
+    pub height: f32,
+    /// Velocidad relativa.
+    #[serde(default = "one")]
+    pub speed: f32,
+    /// Desfase entre fixtures 0..1 (0 = todos juntos, 1 = un ciclo completo).
+    #[serde(default)]
+    pub phase_spread: f32,
+    /// Invertir sentido.
+    #[serde(default)]
+    pub reverse: bool,
+    /// Espejar fixtures alternos.
+    #[serde(default)]
+    pub mirror: bool,
+}
+
+fn default_shape_size() -> f32 {
+    0.8
+}
+
+/// Efecto/color personalizado creado desde el constructor y guardado en el launchpad.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CustomEffect {
+    /// Identificador (`custom.fx...`).
+    pub id: String,
+    /// Nombre visible.
+    pub label: String,
+    /// Colores en formato `#rrggbb` (1 a 4).
+    #[serde(default)]
+    pub colors: Vec<String>,
+    /// Modo de color: solid, steps, fade, rainbow.
+    #[serde(default = "default_color_mode")]
+    pub color_mode: String,
+    /// Modo de intensidad: solid, pulse, breathe, blink, strobe.
+    #[serde(default = "default_dimmer_mode")]
+    pub dimmer_mode: String,
+    /// Velocidad relativa.
+    #[serde(default = "one")]
+    pub speed: f32,
+    /// Desfase por fixture 0..1.
+    #[serde(default)]
+    pub spread: f32,
+    /// Profundidad de pulso/parpadeo 0..1.
+    #[serde(default = "default_shape_size")]
+    pub depth: f32,
+}
+
+fn default_color_mode() -> String {
+    "solid".to_owned()
+}
+
+fn default_dimmer_mode() -> String {
+    "solid".to_owned()
+}
+
+const CUSTOM_MOVEMENT_SHAPES: [&str; 8] = [
+    "circle",
+    "oval",
+    "square",
+    "triangle",
+    "diamond",
+    "infinity",
+    "side_by_side",
+    "zigzag",
+];
+
+const CUSTOM_COLOR_MODES: [&str; 4] = ["solid", "steps", "fade", "rainbow"];
+const CUSTOM_DIMMER_MODES: [&str; 5] = ["solid", "pulse", "breathe", "blink", "strobe"];
 
 /// Pads de movimiento disponibles.
 #[must_use]
@@ -671,6 +756,7 @@ pub fn movement_pads() -> Vec<PadInfo> {
             label: label.to_owned(),
             group: "movimiento".to_owned(),
             color: None,
+            custom: false,
         })
         .collect()
 }
@@ -701,6 +787,7 @@ pub fn effect_pads() -> Vec<PadInfo> {
             label: label.to_owned(),
             group: "color".to_owned(),
             color: Some(hex),
+            custom: false,
         });
     }
     for (id, label) in [
@@ -714,6 +801,7 @@ pub fn effect_pads() -> Vec<PadInfo> {
             label: label.to_owned(),
             group: "efecto".to_owned(),
             color: None,
+            custom: false,
         });
     }
     pads
@@ -725,6 +813,28 @@ fn is_valid_movement_pad(id: &str) -> bool {
 
 fn is_valid_effect_pad(id: &str) -> bool {
     effect_pads().iter().any(|pad| pad.id == id)
+}
+
+/// Etiqueta de un pad de movimiento personalizado.
+fn custom_movement_pad(custom: &CustomMovement) -> PadInfo {
+    PadInfo {
+        id: custom.id.clone(),
+        label: custom.label.clone(),
+        group: "movimiento".to_owned(),
+        color: None,
+        custom: true,
+    }
+}
+
+/// Etiqueta de un pad de efecto personalizado.
+fn custom_effect_pad(custom: &CustomEffect) -> PadInfo {
+    PadInfo {
+        id: custom.id.clone(),
+        label: custom.label.clone(),
+        group: "efecto".to_owned(),
+        color: custom.colors.first().cloned(),
+        custom: true,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -817,6 +927,12 @@ pub struct LightShow {
     /// Perfiles creados por el usuario o importados de OFL.
     #[serde(default)]
     pub custom_profiles: Vec<FixtureProfile>,
+    /// Movimientos personalizados guardados en el launchpad.
+    #[serde(default)]
+    pub custom_movements: Vec<CustomMovement>,
+    /// Efectos/colores personalizados guardados en el launchpad.
+    #[serde(default)]
+    pub custom_effects: Vec<CustomEffect>,
     /// Ids de fixtures seleccionados en la consola.
     #[serde(default)]
     pub selected_fixture_ids: Vec<String>,
@@ -882,6 +998,8 @@ impl Default for LightShow {
             universes: default_universes(),
             fixtures: Vec::new(),
             custom_profiles: Vec::new(),
+            custom_movements: Vec::new(),
+            custom_effects: Vec::new(),
             selected_fixture_ids: Vec::new(),
             mix_mode: false,
             override_effect: None,
@@ -971,7 +1089,61 @@ impl LightShow {
                 ));
             }
         }
+        let mut movement_ids = HashSet::new();
+        for custom in &self.custom_movements {
+            if custom.id.trim().is_empty() || custom.label.trim().is_empty() {
+                return Err("Hay un movimiento personalizado sin id o nombre".to_owned());
+            }
+            if !movement_ids.insert(custom.id.as_str()) {
+                return Err(format!("Movimiento personalizado duplicado: {}", custom.id));
+            }
+            if !CUSTOM_MOVEMENT_SHAPES.contains(&custom.shape.as_str()) {
+                return Err(format!(
+                    "Forma desconocida en el movimiento «{}»: {}",
+                    custom.label, custom.shape
+                ));
+            }
+        }
+        let mut effect_ids = HashSet::new();
+        for custom in &self.custom_effects {
+            if custom.id.trim().is_empty() || custom.label.trim().is_empty() {
+                return Err("Hay un efecto personalizado sin id o nombre".to_owned());
+            }
+            if !effect_ids.insert(custom.id.as_str()) {
+                return Err(format!("Efecto personalizado duplicado: {}", custom.id));
+            }
+            if !CUSTOM_COLOR_MODES.contains(&custom.color_mode.as_str()) {
+                return Err(format!(
+                    "Modo de color desconocido en el efecto «{}»: {}",
+                    custom.label, custom.color_mode
+                ));
+            }
+            if !CUSTOM_DIMMER_MODES.contains(&custom.dimmer_mode.as_str()) {
+                return Err(format!(
+                    "Modo de intensidad desconocido en el efecto «{}»: {}",
+                    custom.label, custom.dimmer_mode
+                ));
+            }
+            if custom.colors.len() > 8 {
+                return Err(format!(
+                    "El efecto «{}» admite como máximo 8 colores",
+                    custom.label
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// Busca un movimiento personalizado por id.
+    #[must_use]
+    pub fn custom_movement(&self, id: &str) -> Option<&CustomMovement> {
+        self.custom_movements.iter().find(|item| item.id == id)
+    }
+
+    /// Busca un efecto personalizado por id.
+    #[must_use]
+    pub fn custom_effect(&self, id: &str) -> Option<&CustomEffect> {
+        self.custom_effects.iter().find(|item| item.id == id)
     }
 }
 
@@ -1162,6 +1334,206 @@ fn triangle(phase: f32) -> f32 {
     if x < 0.5 { x * 2.0 } else { 2.0 - x * 2.0 }
 }
 
+fn poly_path(points: &[(f32, f32)], u: f32) -> (f32, f32) {
+    let u = u.rem_euclid(1.0);
+    let pos = u * points.len() as f32;
+    let index = (pos.floor() as usize) % points.len();
+    let fraction = pos.fract();
+    let (x0, y0) = points[index];
+    let (x1, y1) = points[(index + 1) % points.len()];
+    (x0 + (x1 - x0) * fraction, y0 + (y1 - y0) * fraction)
+}
+
+fn custom_movement_pose(
+    custom: &CustomMovement,
+    fixture_index: usize,
+    fixture_count: usize,
+    t: f32,
+    global_speed: f32,
+    size_scale: f32,
+) -> (f32, f32) {
+    let speed = custom.speed.clamp(0.05, 6.0) * global_speed.clamp(0.05, 6.0);
+    let size = size_scale.clamp(0.0, 1.5);
+    let amp_x = (custom.width.clamp(0.0, 1.0) * 0.46 * size).min(0.49);
+    let amp_y = (custom.height.clamp(0.0, 1.0) * 0.46 * size).min(0.49);
+    let direction = if custom.reverse { -1.0 } else { 1.0 };
+    let phase = if fixture_count > 1 {
+        fixture_index as f32 / (fixture_count - 1) as f32 * custom.phase_spread.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let theta = TAU * speed * 0.28 * t * direction + phase * TAU;
+    let side = if fixture_index % 2 == 0 { -1.0 } else { 1.0 };
+    let (mut dx, dy) = match custom.shape.as_str() {
+        "circle" | "oval" => (amp_x * theta.cos(), amp_y * theta.sin()),
+        "square" => {
+            let (x, y) = poly_path(
+                &[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)],
+                theta / TAU,
+            );
+            (x * amp_x, y * amp_y)
+        }
+        "diamond" => {
+            let (x, y) = poly_path(
+                &[(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)],
+                theta / TAU,
+            );
+            (x * amp_x, y * amp_y)
+        }
+        "triangle" => {
+            let (x, y) = poly_path(&[(0.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], theta / TAU);
+            (x * amp_x, y * amp_y)
+        }
+        "infinity" => (amp_x * theta.sin(), amp_y * (2.0 * theta).sin() * 0.75),
+        "side_by_side" => (
+            amp_x * (side * 0.35 + 0.5 * theta.sin()),
+            amp_y * (0.5 + 0.5 * theta.sin()).mul_add(2.0, -1.0) * 0.35,
+        ),
+        "zigzag" => (
+            amp_x * (triangle(theta / TAU) * 2.0 - 1.0),
+            amp_y
+                * if ((theta / TAU) * 2.0).floor() as i64 % 2 == 0 {
+                    -0.5
+                } else {
+                    0.5
+                },
+        ),
+        _ => (0.0, 0.0),
+    };
+    if custom.mirror && fixture_index % 2 == 1 {
+        dx = -dx;
+    }
+    ((0.5 + dx).clamp(0.01, 0.99), (0.5 + dy).clamp(0.01, 0.99))
+}
+
+fn parse_hex_color(value: &str) -> Option<(u8, u8, u8)> {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() == 3 {
+        let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+        let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+        let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+        Some((r, g, b))
+    } else if hex.len() == 6 {
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        Some((r, g, b))
+    } else {
+        None
+    }
+}
+
+fn rgb_hue(r: u8, g: u8, b: u8) -> f32 {
+    let (r, g, b) = (
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta <= 0.0001 {
+        return 0.0;
+    }
+    let hue = if (max - r).abs() < 0.0001 {
+        ((g - b) / delta) % 6.0
+    } else if (max - g).abs() < 0.0001 {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    (hue / 6.0).rem_euclid(1.0)
+}
+
+fn color_look_from_rgb(r: u8, g: u8, b: u8) -> (u8, u8, u8, u8, u8) {
+    if r >= 245 && g >= 245 && b >= 245 {
+        (0, 0, 0, 255, 0)
+    } else {
+        let wheel = (rgb_hue(r, g, b) * 224.0).round().clamp(0.0, 255.0) as u8;
+        (r, g, b, 0, wheel)
+    }
+}
+
+fn custom_effect_look(
+    custom: &CustomEffect,
+    fixture_index: usize,
+    fixture_count: usize,
+    t: f32,
+    global_speed: f32,
+) -> Look {
+    let speed = custom.speed.clamp(0.05, 6.0) * global_speed.clamp(0.05, 6.0);
+    let phase = if fixture_count > 1 {
+        fixture_index as f32 / (fixture_count - 1) as f32 * custom.spread.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let parsed: Vec<(u8, u8, u8)> = custom
+        .colors
+        .iter()
+        .filter_map(|value| parse_hex_color(value))
+        .collect();
+    let colors = if parsed.is_empty() {
+        vec![(255, 255, 255)]
+    } else {
+        parsed
+    };
+    let (r, g, b, w, wheel) = match custom.color_mode.as_str() {
+        "rainbow" => {
+            let hue = (t * speed * 0.14 + phase).rem_euclid(1.0);
+            let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
+            (r, g, b, 0, (hue * 224.0).round() as u8)
+        }
+        "steps" => {
+            let index =
+                ((t * speed * 0.9 + phase).floor() as i64).rem_euclid(colors.len() as i64) as usize;
+            let (r, g, b) = colors[index];
+            color_look_from_rgb(r, g, b)
+        }
+        "fade" => {
+            let position = (t * speed * 0.45 + phase).rem_euclid(1.0) * colors.len() as f32;
+            let index = (position.floor() as usize) % colors.len();
+            let fraction = position.fract();
+            let (ar, ag, ab) = colors[index];
+            let (br, bg, bb) = colors[(index + 1) % colors.len()];
+            let mix = |a: u8, b: u8| -> u8 {
+                (f32::from(a) + (f32::from(b) - f32::from(a)) * fraction)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
+            let (r, g, b) = (mix(ar, br), mix(ag, bg), mix(ab, bb));
+            color_look_from_rgb(r, g, b)
+        }
+        _ => {
+            let (r, g, b) = colors[0];
+            color_look_from_rgb(r, g, b)
+        }
+    };
+    let depth = custom.depth.clamp(0.0, 1.0);
+    let phase_t = (t * speed + phase * 0.5).rem_euclid(1.0);
+    let (dimmer, strobe) = match custom.dimmer_mode.as_str() {
+        "pulse" => (
+            1.0 - depth + depth * (0.5 + 0.5 * (TAU * phase_t).sin()),
+            0.0,
+        ),
+        "breathe" => (
+            1.0 - depth + depth * (0.5 - 0.5 * (TAU * phase_t).cos()),
+            0.0,
+        ),
+        "blink" => (if phase_t < 0.5 { 1.0 } else { 1.0 - depth }, 0.0),
+        "strobe" => (1.0, 1.0),
+        _ => (1.0, 0.0),
+    };
+    Look {
+        r,
+        g,
+        b,
+        w,
+        wheel,
+        dimmer,
+        strobe,
+    }
+}
+
 fn movement_pose(id: &str, t: f32, speed: f32, size: f32, phase: f32) -> (f32, f32) {
     let speed = speed.clamp(0.05, 6.0);
     let amp = (size.clamp(0.0, 1.5) * 0.42).min(0.48);
@@ -1196,6 +1568,7 @@ fn scale_between(value: f32, low: u8, high: u8) -> u8 {
     (low + (high - low) * t).round().clamp(0.0, 255.0) as u8
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_fixture(
     buffer: &mut [u8; UNIVERSE_CHANNELS],
     fixture: &PatchedFixture,
@@ -1203,6 +1576,9 @@ fn apply_fixture(
     show: &LightShow,
     t: f32,
     fixture_index: usize,
+    fixture_count: usize,
+    custom_move: Option<&CustomMovement>,
+    custom_fx: Option<&CustomEffect>,
 ) {
     let Some(mode) = profile.mode(fixture.mode_index) else {
         return;
@@ -1211,13 +1587,24 @@ fn apply_fixture(
     if fixture.address == 0 || start >= UNIVERSE_CHANNELS {
         return;
     }
-    let (mut pan, mut tilt) = movement_pose(
-        &fixture.movement,
-        t,
-        show.movement_speed,
-        show.movement_size,
-        fixture_index as f32 * 0.12,
-    );
+    let (mut pan, mut tilt) = if let Some(custom) = custom_move {
+        custom_movement_pose(
+            custom,
+            fixture_index,
+            fixture_count,
+            t,
+            show.movement_speed,
+            show.movement_size,
+        )
+    } else {
+        movement_pose(
+            &fixture.movement,
+            t,
+            show.movement_speed,
+            show.movement_size,
+            fixture_index as f32 * 0.12,
+        )
+    };
     if fixture.invert_pan {
         pan = 1.0 - pan;
     }
@@ -1225,12 +1612,20 @@ fn apply_fixture(
         tilt = 1.0 - tilt;
     }
     let phase = fixture_index as f32 * 0.17;
-    let mut look = base_effect(&fixture.effect, t, show.effect_speed, show.bpm, phase);
+    let mut look = if let Some(custom) = custom_fx {
+        custom_effect_look(custom, fixture_index, fixture_count, t, show.effect_speed)
+    } else {
+        base_effect(&fixture.effect, t, show.effect_speed, show.bpm, phase)
+    };
     if let Some(override_id) = &show.override_effect
         && (show.override_targets.is_empty()
             || show.override_targets.iter().any(|id| id == &fixture.id))
     {
-        look = apply_override(look, override_id, t, show.effect_speed, show.bpm, phase);
+        if let Some(custom) = show.custom_effect(override_id) {
+            look = custom_effect_look(custom, fixture_index, fixture_count, t, show.effect_speed);
+        } else {
+            look = apply_override(look, override_id, t, show.effect_speed, show.bpm, phase);
+        }
     }
 
     let master = if show.blackout {
@@ -1403,6 +1798,22 @@ impl LightShowController {
         list
     }
 
+    /// Launchpad de movimientos: integrados + movimientos personalizados.
+    #[must_use]
+    pub fn all_movement_pads(&self) -> Vec<PadInfo> {
+        let mut pads = movement_pads();
+        pads.extend(self.show.custom_movements.iter().map(custom_movement_pad));
+        pads
+    }
+
+    /// Launchpad de efectos/colores: integrados + efectos personalizados.
+    #[must_use]
+    pub fn all_effect_pads(&self) -> Vec<PadInfo> {
+        let mut pads = effect_pads();
+        pads.extend(self.show.custom_effects.iter().map(custom_effect_pad));
+        pads
+    }
+
     /// Reemplaza la configuración del show (universos, parcheo, perfiles, controles).
     pub fn replace_show(&mut self, mut show: LightShow) -> Result<(), String> {
         show.clear_runtime();
@@ -1422,12 +1833,12 @@ impl LightShowController {
     pub fn apply_pad(&mut self, kind: &str, pad_id: &str) -> Result<(), String> {
         match kind {
             "movement" => {
-                if !is_valid_movement_pad(pad_id) {
+                if !is_valid_movement_pad(pad_id) && self.show.custom_movement(pad_id).is_none() {
                     return Err(format!("Pad de movimiento desconocido: {pad_id}"));
                 }
             }
             "effect" => {
-                if !is_valid_effect_pad(pad_id) {
+                if !is_valid_effect_pad(pad_id) && self.show.custom_effect(pad_id).is_none() {
                     return Err(format!("Pad de efecto desconocido: {pad_id}"));
                 }
             }
@@ -1453,7 +1864,7 @@ impl LightShowController {
     pub fn set_override(&mut self, pad: Option<String>) -> Result<(), String> {
         match pad {
             Some(pad_id) => {
-                if !is_valid_effect_pad(&pad_id) {
+                if !is_valid_effect_pad(&pad_id) && self.show.custom_effect(&pad_id).is_none() {
                     return Err(format!("Pad de efecto desconocido: {pad_id}"));
                 }
                 let targets = if self.show.selected_fixture_ids.is_empty() {
@@ -1557,6 +1968,7 @@ impl LightShowController {
             .iter()
             .map(|_| [0u8; UNIVERSE_CHANNELS])
             .collect();
+        let fixture_count = self.show.fixtures.len();
         for (fixture_index, fixture) in self.show.fixtures.iter().enumerate() {
             let Some(universe_index) = self
                 .show
@@ -1569,6 +1981,8 @@ impl LightShowController {
             let Some(profile) = self.show.profile_for(&self.builtins, &fixture.profile_id) else {
                 continue;
             };
+            let custom_move = self.show.custom_movement(&fixture.movement);
+            let custom_fx = self.show.custom_effect(&fixture.effect);
             apply_fixture(
                 &mut buffers[universe_index],
                 fixture,
@@ -1576,6 +1990,9 @@ impl LightShowController {
                 &self.show,
                 t,
                 fixture_index,
+                fixture_count,
+                custom_move,
+                custom_fx,
             );
         }
         buffers
@@ -1758,5 +2175,70 @@ mod tests {
         });
         let builtins = builtin_profiles();
         assert!(show.validate(&builtins).is_err());
+    }
+
+    #[test]
+    fn custom_pads_are_saved_in_launchpad_and_rendered() {
+        let mut show = LightShow::default();
+        show.custom_movements.push(CustomMovement {
+            id: "custom.mov.cuadrado".to_owned(),
+            label: "Cuadrado".to_owned(),
+            shape: "square".to_owned(),
+            width: 0.8,
+            height: 0.8,
+            speed: 1.0,
+            phase_spread: 0.0,
+            reverse: false,
+            mirror: false,
+        });
+        show.custom_effects.push(CustomEffect {
+            id: "custom.fx.strobe-rojo".to_owned(),
+            label: "Strobe rojo".to_owned(),
+            colors: vec!["#ff0000".to_owned()],
+            color_mode: "solid".to_owned(),
+            dimmer_mode: "strobe".to_owned(),
+            speed: 1.0,
+            spread: 0.0,
+            depth: 0.8,
+        });
+        show.fixtures.push(PatchedFixture {
+            id: "f1".to_owned(),
+            name: "PAR 1".to_owned(),
+            profile_id: "builtin:par_rgbw".to_owned(),
+            mode_index: 0,
+            universe_id: "u1".to_owned(),
+            address: 1,
+            group: String::new(),
+            movement: "custom.mov.cuadrado".to_owned(),
+            effect: "custom.fx.strobe-rojo".to_owned(),
+            invert_pan: false,
+            invert_tilt: false,
+            level: 1.0,
+        });
+        let mut controller = LightShowController::new(show, None);
+        assert!(
+            controller
+                .all_movement_pads()
+                .iter()
+                .any(|pad| pad.id == "custom.mov.cuadrado" && pad.custom)
+        );
+        assert!(
+            controller
+                .all_effect_pads()
+                .iter()
+                .any(|pad| pad.id == "custom.fx.strobe-rojo" && pad.custom)
+        );
+        controller
+            .apply_pad("movement", "custom.mov.cuadrado")
+            .expect("aplicar movimiento propio");
+        controller
+            .apply_pad("effect", "custom.fx.strobe-rojo")
+            .expect("aplicar efecto propio");
+        let now = Instant::now() + Duration::from_millis(250);
+        let frames = controller.compute_universes(now);
+        // PAR RGBW: Dimmer, Strobe, R, G, B, W.
+        assert!(frames[0][0] > 0, "dimmer activo");
+        assert!(frames[0][1] > 0, "strobe propio activo");
+        assert!(frames[0][2] > 0, "color rojo propio activo");
     }
 }

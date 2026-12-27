@@ -1,8 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use osvj_dmx::lightshow::{
-    FixtureProfile, LightShow, LightShowController, PadInfo, UniverseStatus, effect_pads,
-    movement_pads,
+    FixtureProfile, LightShow, LightShowController, PadInfo, UniverseStatus,
 };
 use osvj_project_model::{
     BuiltinVisual, Clip, Composition, MediaSource, OutputConfig, SliceConfig, SliceShape,
@@ -1245,8 +1244,8 @@ fn build_lightshow_snapshot(controller: &LightShowController) -> LightShowSnapsh
         show: controller.show().clone(),
         profiles: controller.profiles(),
         status: controller.universe_status(),
-        movement_pads: movement_pads(),
-        effect_pads: effect_pads(),
+        movement_pads: controller.all_movement_pads(),
+        effect_pads: controller.all_effect_pads(),
     }
 }
 

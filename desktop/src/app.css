@@ -2912,7 +2912,162 @@ input[type="range"]::-webkit-slider-thumb {
   flex-shrink: 0;
 }
 .ls-creator {
-  max-width: 980px;
+  max-width: 1180px;
+}
+.ls-subtabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-soft);
+}
+.ls-subtabs button {
+  padding: 6px 12px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: all 0.2s var(--ease);
+}
+.ls-subtabs button:hover {
+  color: white;
+}
+.ls-subtabs button.active {
+  color: white;
+  background: linear-gradient(135deg, rgba(217, 38, 170, 0.72), rgba(124, 42, 232, 0.72));
+  box-shadow: 0 4px 14px rgba(192, 75, 255, 0.3);
+}
+.ls-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(270px, 0.9fr);
+  gap: 12px;
+  align-items: start;
+}
+.ls-builder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-soft);
+}
+.ls-builder-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ls-builder-fields .map-input,
+.ls-builder-fields .map-select {
+  width: 100%;
+}
+.ls-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ls-checks .map-check {
+  padding-bottom: 0;
+}
+.ls-builder-preview {
+  height: 188px;
+  border-radius: 14px;
+  border: 1px solid var(--border-soft);
+  background-color: #0b0718;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 20px 20px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.ls-builder-preview svg {
+  width: 100%;
+  height: 100%;
+}
+.ls-effect-swatch {
+  height: 96px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.18));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 24px rgba(0, 0, 0, 0.25);
+}
+.ls-color-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.ls-color-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: rgba(0, 0, 0, 0.2);
+}
+.ls-color-item input[type="color"] {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+.ls-color-item span {
+  font-size: 9.5px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--text-dim);
+}
+.ls-custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  padding-right: 2px;
+}
+.ls-custom-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-soft);
+}
+.ls-custom-item > div:first-child {
+  min-width: 0;
+}
+.ls-custom-item strong {
+  display: block;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ls-custom-item small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ls-pad.custom {
+  border-color: rgba(43, 212, 255, 0.35);
+  background: linear-gradient(160deg, rgba(43, 212, 255, 0.08), rgba(124, 42, 232, 0.08));
+}
+.ls-pad.custom .ls-pad-id {
+  color: #57d8ff;
+}
+.ls-pad.custom.active .ls-pad-id,
+.ls-pad.custom.override .ls-pad-id {
+  color: rgba(255, 255, 255, 0.78);
 }
 .ls-creator-head {
   display: grid;
@@ -2952,8 +3107,12 @@ input[type="range"]::-webkit-slider-thumb {
   }
   .mapping-layout,
   .ls-pads-grid,
-  .ls-catalog-grid {
+  .ls-catalog-grid,
+  .ls-builder {
     grid-template-columns: 1fr;
+  }
+  .ls-builder-fields {
+    grid-template-columns: 1fr 1fr;
   }
   .mode-options {
     grid-template-columns: 1fr;

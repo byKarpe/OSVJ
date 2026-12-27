@@ -41,12 +41,35 @@
     invert_tilt: boolean;
     level: number;
   }
+  interface CustomMovement {
+    id: string;
+    label: string;
+    shape: string;
+    width: number;
+    height: number;
+    speed: number;
+    phase_spread: number;
+    reverse: boolean;
+    mirror: boolean;
+  }
+  interface CustomEffect {
+    id: string;
+    label: string;
+    colors: string[];
+    color_mode: string;
+    dimmer_mode: string;
+    speed: number;
+    spread: number;
+    depth: number;
+  }
   interface LightShow {
     schema_version: number;
     name: string;
     universes: UniverseConfig[];
     fixtures: PatchedFixture[];
     custom_profiles: FixtureProfile[];
+    custom_movements: CustomMovement[];
+    custom_effects: CustomEffect[];
     selected_fixture_ids: string[];
     mix_mode: boolean;
     override_effect: string | null;
@@ -64,6 +87,7 @@
     label: string;
     group: string;
     color: string | null;
+    custom: boolean;
   }
   interface UniverseStatus {
     id: string;
@@ -138,6 +162,7 @@
   let oflLoaded = $state(false);
   let oflError = $state<string | null>(null);
   let oflImporting = $state<string | null>(null);
+  let creatorKind = $state<'fixture' | 'movement' | 'effect'>('movement');
   let creator = $state({
     manufacturer: '',
     name: '',
@@ -154,6 +179,49 @@
       { name: 'Blanco', function: 'white' },
     ] as CreatorChannel[],
   });
+  let movementDraft = $state({
+    name: '',
+    shape: 'circle',
+    width: 80,
+    height: 80,
+    speed: 1,
+    spread: 35,
+    reverse: false,
+    mirror: false,
+  });
+  let effectDraft = $state({
+    name: '',
+    colors: ['#ff2a2a', '#2a6bff'] as string[],
+    color_mode: 'solid',
+    dimmer_mode: 'solid',
+    speed: 1,
+    spread: 35,
+    depth: 80,
+  });
+
+  const movementShapes = [
+    { id: 'circle', label: 'Círculo' },
+    { id: 'oval', label: 'Óvalo' },
+    { id: 'square', label: 'Cuadrado' },
+    { id: 'triangle', label: 'Triángulo' },
+    { id: 'diamond', label: 'Rombo' },
+    { id: 'infinity', label: 'Infinito (figura 8)' },
+    { id: 'side_by_side', label: 'Lado a lado (espejado)' },
+    { id: 'zigzag', label: 'Zigzag' },
+  ];
+  const colorModes = [
+    { id: 'solid', label: 'Color fijo' },
+    { id: 'steps', label: 'Cambio por pasos' },
+    { id: 'fade', label: 'Transición suave' },
+    { id: 'rainbow', label: 'Arcoíris' },
+  ];
+  const dimmerModes = [
+    { id: 'solid', label: 'Fijo' },
+    { id: 'pulse', label: 'Pulso' },
+    { id: 'breathe', label: 'Respiración' },
+    { id: 'blink', label: 'Parpadeo' },
+    { id: 'strobe', label: 'Strobe' },
+  ];
 
   const OFL_CACHE_KEY = 'osvj.oflIndex.v1';
 
@@ -219,6 +287,76 @@
         entry.path.toLowerCase().includes(query) || entry.label.toLowerCase().includes(query),
     ).length;
   });
+
+  let movementPreviewPath = $derived.by(() =>
+    buildMovementPreview(movementDraft.shape, movementDraft.width, movementDraft.height),
+  );
+
+  let effectPreviewStyle = $derived.by(() => {
+    if (effectDraft.color_mode === 'rainbow') {
+      return 'background: conic-gradient(from 0deg, #ff004c, #ffb300, #37ff5c, #1ea7ff, #7c2ae8, #ff004c);';
+    }
+    const colors = effectDraft.colors.length > 0 ? effectDraft.colors : ['#ffffff'];
+    if (effectDraft.color_mode === 'solid') {
+      return `background: ${colors[0]};`;
+    }
+    return `background: linear-gradient(90deg, ${colors.join(', ')});`;
+  });
+
+  function buildMovementPreview(shape: string, width: number, height: number): string {
+    const cx = 100;
+    const cy = 60;
+    const ax = Math.max(4, (width / 100) * 78);
+    const ay = Math.max(4, (height / 100) * 48);
+    const poly = (pts: [number, number][], u: number): [number, number] => {
+      const pos = (((u % 1) + 1) % 1) * pts.length;
+      const index = Math.floor(pos) % pts.length;
+      const f = pos - Math.floor(pos);
+      const a = pts[index];
+      const b = pts[(index + 1) % pts.length];
+      return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    };
+    const tri = (u: number) => {
+      const x = ((u % 1) + 1) % 1;
+      return x < 0.5 ? x * 2 : 2 - x * 2;
+    };
+    const segments: string[] = [];
+    const samples = 72;
+    for (let i = 0; i <= samples; i += 1) {
+      const theta = (i / samples) * Math.PI * 2;
+      const u = theta / (Math.PI * 2);
+      let dx = 0;
+      let dy = 0;
+      if (shape === 'circle' || shape === 'oval') {
+        dx = Math.cos(theta) * ax;
+        dy = Math.sin(theta) * ay;
+      } else if (shape === 'square') {
+        const [x, y] = poly([[-1, -1], [1, -1], [1, 1], [-1, 1]], u);
+        dx = x * ax;
+        dy = y * ay;
+      } else if (shape === 'diamond') {
+        const [x, y] = poly([[0, -1], [1, 0], [0, 1], [-1, 0]], u);
+        dx = x * ax;
+        dy = y * ay;
+      } else if (shape === 'triangle') {
+        const [x, y] = poly([[0, -1], [1, 1], [-1, 1]], u);
+        dx = x * ax;
+        dy = y * ay;
+      } else if (shape === 'infinity') {
+        dx = Math.sin(theta) * ax;
+        dy = Math.sin(2 * theta) * ay * 0.75;
+      } else if (shape === 'side_by_side') {
+        const side = Math.sin(theta) >= 0 ? 1 : -1;
+        dx = (side * 0.35 + 0.5 * Math.sin(theta)) * ax;
+        dy = Math.sin(theta) * ay * 0.4;
+      } else if (shape === 'zigzag') {
+        dx = (tri(u) * 2 - 1) * ax;
+        dy = (Math.floor(u * 2) % 2 === 0 ? -0.5 : 0.5) * ay;
+      }
+      segments.push(`${i === 0 ? 'M' : 'L'} ${(cx + dx).toFixed(1)} ${(cy + dy).toFixed(1)}`);
+    }
+    return segments.join(' ');
+  }
 
   function showToast(message: string) {
     toast = message;
@@ -546,6 +684,102 @@
     }
   }
 
+  async function saveCustomMovement() {
+    if (!show) return;
+    if (!movementDraft.name.trim()) {
+      showToast('Poné un nombre al movimiento');
+      return;
+    }
+    const id = `custom.mov.${slug(movementDraft.name)}.${Date.now().toString(36)}`;
+    const custom: CustomMovement = {
+      id,
+      label: movementDraft.name.trim(),
+      shape: movementDraft.shape,
+      width: movementDraft.width / 100,
+      height: movementDraft.height / 100,
+      speed: movementDraft.speed,
+      phase_spread: movementDraft.spread / 100,
+      reverse: movementDraft.reverse,
+      mirror: movementDraft.mirror,
+    };
+    show.custom_movements = [...show.custom_movements, custom];
+    await applyConfig();
+    showToast(`Movimiento guardado en el launchpad: ${custom.label}`);
+    movementDraft.name = '';
+  }
+
+  async function applyCustomMovement(id: string) {
+    await applyBasePad('movement', id);
+    showToast('Movimiento aplicado a los fixtures seleccionados');
+  }
+
+  async function removeCustomMovement(id: string) {
+    if (!show) return;
+    show.custom_movements = show.custom_movements.filter((item) => item.id !== id);
+    show.fixtures = show.fixtures.map((fixture) =>
+      fixture.movement === id ? { ...fixture, movement: 'mov.center' } : fixture,
+    );
+    await applyConfig();
+    showToast('Movimiento eliminado del launchpad');
+  }
+
+  async function saveCustomEffect() {
+    if (!show) return;
+    if (!effectDraft.name.trim()) {
+      showToast('Poné un nombre al efecto');
+      return;
+    }
+    const id = `custom.fx.${slug(effectDraft.name)}.${Date.now().toString(36)}`;
+    const custom: CustomEffect = {
+      id,
+      label: effectDraft.name.trim(),
+      colors: effectDraft.colors.length > 0 ? [...effectDraft.colors] : ['#ffffff'],
+      color_mode: effectDraft.color_mode,
+      dimmer_mode: effectDraft.dimmer_mode,
+      speed: effectDraft.speed,
+      spread: effectDraft.spread / 100,
+      depth: effectDraft.depth / 100,
+    };
+    show.custom_effects = [...show.custom_effects, custom];
+    await applyConfig();
+    showToast(`Efecto guardado en el launchpad: ${custom.label}`);
+    effectDraft.name = '';
+  }
+
+  async function applyCustomEffect(id: string) {
+    await applyBasePad('effect', id);
+    showToast('Efecto aplicado a los fixtures seleccionados');
+  }
+
+  async function removeCustomEffect(id: string) {
+    if (!show) return;
+    if (show.override_effect === id) {
+      overridePad = null;
+      try {
+        adopt(await invoke<Snapshot>('lightshow_set_override', { pad: null }));
+      } catch {
+        // seguimos eliminando el efecto igualmente
+      }
+    }
+    if (!show) return;
+    show.custom_effects = show.custom_effects.filter((item) => item.id !== id);
+    show.fixtures = show.fixtures.map((fixture) =>
+      fixture.effect === id ? { ...fixture, effect: 'fx.white' } : fixture,
+    );
+    await applyConfig();
+    showToast('Efecto eliminado del launchpad');
+  }
+
+  function addEffectColor() {
+    if (effectDraft.colors.length >= 4) return;
+    effectDraft.colors.push('#ffffff');
+  }
+
+  function removeEffectColor(index: number) {
+    if (effectDraft.colors.length <= 1) return;
+    effectDraft.colors.splice(index, 1);
+  }
+
   async function loadOflIndex(force = false) {
     if (!force && oflLoaded) return;
     if (!force) {
@@ -780,11 +1014,12 @@
                 {#each movementPads as pad (pad.id)}
                   <button
                     class="ls-pad movement"
+                    class:custom={pad.custom}
                     class:active={baseMovement === pad.id}
                     onclick={() => void applyBasePad('movement', pad.id)}
                   >
                     <span class="ls-pad-label">{pad.label}</span>
-                    <span class="ls-pad-id">{pad.id.replace('mov.', '')}</span>
+                    <span class="ls-pad-id">{pad.custom ? 'propio' : pad.id.replace('mov.', '')}</span>
                   </button>
                 {/each}
               </div>
@@ -825,7 +1060,8 @@
                 {#each effectPads as pad (pad.id)}
                   <button
                     class="ls-pad effect"
-                    class:color-pad={pad.group === 'color'}
+                    class:custom={pad.custom}
+                    class:color-pad={pad.group === 'color' || !!pad.color}
                     class:active={baseEffect === pad.id && !show.mix_mode}
                     class:active-base={baseEffect === pad.id && show.mix_mode}
                     class:override={show.override_effect === pad.id}
@@ -836,12 +1072,12 @@
                     onpointercancel={() => effectPointerUp(pad.id)}
                     title={show.mix_mode ? 'Mantener presionado para superponer' : 'Aplicar como efecto base'}
                   >
-                    {#if pad.group === 'color'}
+                    {#if pad.color}
                       <span class="ls-color-dot" style={`background:${pad.color}`}></span>
                     {/if}
                     <span class="ls-pad-label">{pad.label}</span>
-                    {#if pad.group !== 'color'}
-                      <span class="ls-pad-id">{pad.id.replace('fx.', '')}</span>
+                    {#if !pad.color}
+                      <span class="ls-pad-id">{pad.custom ? 'propio' : pad.id.replace('fx.', '')}</span>
                     {/if}
                   </button>
                 {/each}
@@ -1094,50 +1330,251 @@
           <div class="panel ls-panel ls-creator">
             <div class="ls-section-head">
               <div>
-                <strong>Creador de fixtures</strong>
-                <small>Definí los canales en orden DMX y guardá el perfil en tu catálogo</small>
+                <strong>Constructor</strong>
+                <small>Creá movimientos y efectos simples o complejos y guardalos en el launchpad</small>
+              </div>
+              <div class="ls-subtabs">
+                <button class:active={creatorKind === 'movement'} onclick={() => (creatorKind = 'movement')}>Movimiento</button>
+                <button class:active={creatorKind === 'effect'} onclick={() => (creatorKind = 'effect')}>Efecto</button>
+                <button class:active={creatorKind === 'fixture'} onclick={() => (creatorKind = 'fixture')}>Fixture</button>
               </div>
             </div>
-            <div class="ls-creator-head">
-              <label class="map-field">
-                <span>Fabricante</span>
-                <input class="map-input" bind:value={creator.manufacturer} placeholder="Genérico" />
-              </label>
-              <label class="map-field">
-                <span>Modelo</span>
-                <input class="map-input" bind:value={creator.name} placeholder="Mi Moving Head" />
-              </label>
-              <label class="map-field">
-                <span>Categoría</span>
-                <input class="map-input" bind:value={creator.category} />
-              </label>
-              <label class="map-field">
-                <span>Modo</span>
-                <input class="map-input" bind:value={creator.mode} />
-              </label>
-            </div>
-            <div class="ls-creator-channels">
-              {#each creator.channels as channel, index (index)}
-                <div class="ls-creator-channel">
-                  <span class="ls-channel-index">{index + 1}</span>
-                  <input class="map-input" bind:value={channel.name} />
-                  <select class="map-select" bind:value={channel.function}>
-                    {#each creatorFunctions as fn (fn.id)}
-                      <option value={fn.id}>{fn.label}</option>
-                    {/each}
-                  </select>
-                  <button
-                    class="mini-btn danger"
-                    onclick={() => removeCreatorChannel(index)}
-                    disabled={creator.channels.length <= 1}
-                  >×</button>
+
+            {#if creatorKind === 'movement'}
+              <div class="ls-builder">
+                <div class="ls-builder-card">
+                  <div class="ls-section-head">
+                    <div>
+                      <strong>Nuevo movimiento</strong>
+                      <small>Elegí una forma, su tamaño, velocidad y desfase entre fixtures</small>
+                    </div>
+                  </div>
+                  <div class="ls-builder-fields">
+                    <label class="map-field">
+                      <span>Nombre</span>
+                      <input class="map-input" bind:value={movementDraft.name} placeholder="Ej: Cuadrado lento" />
+                    </label>
+                    <label class="map-field">
+                      <span>Forma</span>
+                      <select class="map-select" bind:value={movementDraft.shape}>
+                        {#each movementShapes as shape (shape.id)}
+                          <option value={shape.id}>{shape.label}</option>
+                        {/each}
+                      </select>
+                    </label>
+                  </div>
+                  <div class="ls-sliders">
+                    <label class="ls-control">
+                      <span>Ancho</span>
+                      <input type="range" min="10" max="100" step="1" bind:value={movementDraft.width} />
+                      <b>{movementDraft.width}%</b>
+                    </label>
+                    <label class="ls-control">
+                      <span>Alto</span>
+                      <input type="range" min="10" max="100" step="1" bind:value={movementDraft.height} />
+                      <b>{movementDraft.height}%</b>
+                    </label>
+                  </div>
+                  <div class="ls-sliders">
+                    <label class="ls-control">
+                      <span>Velocidad</span>
+                      <input type="range" min="0.2" max="3" step="0.05" bind:value={movementDraft.speed} />
+                      <b>{movementDraft.speed.toFixed(2)}x</b>
+                    </label>
+                    <label class="ls-control">
+                      <span>Desfase fixtures</span>
+                      <input type="range" min="0" max="100" step="1" bind:value={movementDraft.spread} />
+                      <b>{movementDraft.spread}%</b>
+                    </label>
+                  </div>
+                  <div class="ls-checks">
+                    <label class="map-check"><input type="checkbox" bind:checked={movementDraft.reverse} /> Invertir sentido</label>
+                    <label class="map-check"><input type="checkbox" bind:checked={movementDraft.mirror} /> Espejar fixtures alternos</label>
+                  </div>
+                  <div class="actions-row">
+                    <button class="btn-primary small" onclick={() => void saveCustomMovement()}>Guardar en launchpad</button>
+                  </div>
                 </div>
-              {/each}
-            </div>
-            <div class="actions-row">
-              <button class="pill" onclick={addCreatorChannel}>Añadir canal</button>
-              <button class="btn-primary small" onclick={() => void saveCreatorProfile()}>Guardar perfil</button>
-            </div>
+                <div class="ls-builder-card">
+                  <div class="ls-section-head">
+                    <div>
+                      <strong>Vista previa</strong>
+                      <small>{movementShapes.find((shape) => shape.id === movementDraft.shape)?.label}</small>
+                    </div>
+                  </div>
+                  <div class="ls-builder-preview">
+                    <svg viewBox="0 0 200 120" preserveAspectRatio="xMidYMid meet">
+                      <line x1="100" y1="8" x2="100" y2="112" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+                      <line x1="12" y1="60" x2="188" y2="60" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+                      <path d={movementPreviewPath} fill="none" stroke="#c04bff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+                      <circle cx="100" cy="60" r="2" fill="rgba(255,255,255,0.4)" />
+                    </svg>
+                  </div>
+                  <div class="ls-custom-list">
+                    {#if show.custom_movements.length === 0}
+                      <p class="hint">Todavía no creaste movimientos propios. Los que guardes aparecen acá y en el launchpad de Pads.</p>
+                    {:else}
+                      {#each show.custom_movements as custom (custom.id)}
+                        <div class="ls-custom-item">
+                          <div>
+                            <strong>{custom.label}</strong>
+                            <small>{movementShapes.find((shape) => shape.id === custom.shape)?.label} · {Math.round(custom.width * 100)}×{Math.round(custom.height * 100)}% · {custom.speed.toFixed(2)}x</small>
+                          </div>
+                          <div class="actions-row">
+                            <button class="pill" onclick={() => void applyCustomMovement(custom.id)}>Aplicar</button>
+                            <button class="mini-btn danger" onclick={() => void removeCustomMovement(custom.id)} title="Eliminar del launchpad">×</button>
+                          </div>
+                        </div>
+                      {/each}
+                    {/if}
+                  </div>
+                </div>
+              </div>
+            {:else if creatorKind === 'effect'}
+              <div class="ls-builder">
+                <div class="ls-builder-card">
+                  <div class="ls-section-head">
+                    <div>
+                      <strong>Nuevo efecto</strong>
+                      <small>Combiná color, movimiento de color e intensidad; guardalo como pad</small>
+                    </div>
+                  </div>
+                  <div class="ls-builder-fields">
+                    <label class="map-field">
+                      <span>Nombre</span>
+                      <input class="map-input" bind:value={effectDraft.name} placeholder="Ej: Strobe rojo" />
+                    </label>
+                    <label class="map-field">
+                      <span>Modo de color</span>
+                      <select class="map-select" bind:value={effectDraft.color_mode}>
+                        {#each colorModes as mode (mode.id)}
+                          <option value={mode.id}>{mode.label}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    <label class="map-field">
+                      <span>Intensidad</span>
+                      <select class="map-select" bind:value={effectDraft.dimmer_mode}>
+                        {#each dimmerModes as mode (mode.id)}
+                          <option value={mode.id}>{mode.label}</option>
+                        {/each}
+                      </select>
+                    </label>
+                  </div>
+                  <div class="ls-color-list">
+                    {#each effectDraft.colors as color, index (index)}
+                      <div class="ls-color-item">
+                        <input type="color" aria-label={`Color ${index + 1}`} bind:value={effectDraft.colors[index]} />
+                        <span>{color}</span>
+                        <button
+                          class="mini-btn danger"
+                          onclick={() => removeEffectColor(index)}
+                          disabled={effectDraft.colors.length <= 1}
+                          title="Quitar color"
+                        >×</button>
+                      </div>
+                    {/each}
+                    <button class="pill ghost" onclick={addEffectColor} disabled={effectDraft.colors.length >= 4}>+ Color</button>
+                  </div>
+                  <div class="ls-sliders">
+                    <label class="ls-control">
+                      <span>Velocidad</span>
+                      <input type="range" min="0.2" max="3" step="0.05" bind:value={effectDraft.speed} />
+                      <b>{effectDraft.speed.toFixed(2)}x</b>
+                    </label>
+                    <label class="ls-control">
+                      <span>Desfase fixtures</span>
+                      <input type="range" min="0" max="100" step="1" bind:value={effectDraft.spread} />
+                      <b>{effectDraft.spread}%</b>
+                    </label>
+                  </div>
+                  <div class="ls-sliders">
+                    <label class="ls-control">
+                      <span>Profundidad</span>
+                      <input type="range" min="0" max="100" step="1" bind:value={effectDraft.depth} />
+                      <b>{effectDraft.depth}%</b>
+                    </label>
+                  </div>
+                  <div class="actions-row">
+                    <button class="btn-primary small" onclick={() => void saveCustomEffect()}>Guardar en launchpad</button>
+                  </div>
+                </div>
+                <div class="ls-builder-card">
+                  <div class="ls-section-head">
+                    <div>
+                      <strong>Vista previa</strong>
+                      <small>{colorModes.find((mode) => mode.id === effectDraft.color_mode)?.label} · {dimmerModes.find((mode) => mode.id === effectDraft.dimmer_mode)?.label}</small>
+                    </div>
+                  </div>
+                  <div class="ls-effect-swatch" style={effectPreviewStyle}></div>
+                  <div class="ls-custom-list">
+                    {#if show.custom_effects.length === 0}
+                      <p class="hint">Todavía no creaste efectos propios. Los que guardes aparecen acá y en el launchpad de Pads.</p>
+                    {:else}
+                      {#each show.custom_effects as custom (custom.id)}
+                        <div class="ls-custom-item">
+                          <div>
+                            <strong>{custom.label}</strong>
+                            <small>{colorModes.find((mode) => mode.id === custom.color_mode)?.label} · {dimmerModes.find((mode) => mode.id === custom.dimmer_mode)?.label} · {custom.speed.toFixed(2)}x</small>
+                          </div>
+                          <div class="actions-row">
+                            <button class="pill" onclick={() => void applyCustomEffect(custom.id)}>Aplicar</button>
+                            <button class="mini-btn danger" onclick={() => void removeCustomEffect(custom.id)} title="Eliminar del launchpad">×</button>
+                          </div>
+                        </div>
+                      {/each}
+                    {/if}
+                  </div>
+                </div>
+              </div>
+            {:else}
+              <div class="ls-section-head">
+                <div>
+                  <strong>Creador de fixtures</strong>
+                  <small>Definí los canales en orden DMX y guardá el perfil en tu catálogo</small>
+                </div>
+              </div>
+              <div class="ls-creator-head">
+                <label class="map-field">
+                  <span>Fabricante</span>
+                  <input class="map-input" bind:value={creator.manufacturer} placeholder="Genérico" />
+                </label>
+                <label class="map-field">
+                  <span>Modelo</span>
+                  <input class="map-input" bind:value={creator.name} placeholder="Mi Moving Head" />
+                </label>
+                <label class="map-field">
+                  <span>Categoría</span>
+                  <input class="map-input" bind:value={creator.category} />
+                </label>
+                <label class="map-field">
+                  <span>Modo</span>
+                  <input class="map-input" bind:value={creator.mode} />
+                </label>
+              </div>
+              <div class="ls-creator-channels">
+                {#each creator.channels as channel, index (index)}
+                  <div class="ls-creator-channel">
+                    <span class="ls-channel-index">{index + 1}</span>
+                    <input class="map-input" bind:value={channel.name} />
+                    <select class="map-select" bind:value={channel.function}>
+                      {#each creatorFunctions as fn (fn.id)}
+                        <option value={fn.id}>{fn.label}</option>
+                      {/each}
+                    </select>
+                    <button
+                      class="mini-btn danger"
+                      onclick={() => removeCreatorChannel(index)}
+                      disabled={creator.channels.length <= 1}
+                    >×</button>
+                  </div>
+                {/each}
+              </div>
+              <div class="actions-row">
+                <button class="pill" onclick={addCreatorChannel}>Añadir canal</button>
+                <button class="btn-primary small" onclick={() => void saveCreatorProfile()}>Guardar perfil</button>
+              </div>
+            {/if}
           </div>
         {/if}
       </div>

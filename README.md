@@ -32,6 +32,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
   - buscador online de **Open Fixture Library** con caché local e importación de marcas/modelos reales;
   - creador de fixtures con canales ordenados y funciones DMX;
   - consola de pads: movimientos y efectos/colores aplicados a los fixtures o grupos seleccionados;
+  - **constructor de movimientos y efectos:** crea movimientos propios (círculo, óvalo, cuadrado, triángulo, rombo, infinito, lado a lado, zigzag, con tamaño, velocidad, desfase y espejo) y efectos combinando colores, modo de color (fijo, pasos, transición, arcoíris) e intensidad (pulso, respiración, parpadeo, strobe); se guardan en el launchpad como pads propios;
   - botón **Mezclar efectos** con capa temporal: mantener presionado un pad (por ejemplo Strobe) lo superpone y al soltar vuelve automáticamente al efecto base.
 - **Estudio unificado:** biblioteca con miniaturas a la izquierda, transporte + monitores **EN VIVO / PREVIEW** + lanzador de clips en el centro, y **Ahora sonando** + selección a la derecha. Todo se ve en una sola ventana.
 - **Ventana Mac Seamless:** sin barra de título del sistema, semáforos propios, fondo continuo con halos de luz y superficies de cristal.
