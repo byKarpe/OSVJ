@@ -1,0 +1,21 @@
+[package]
+name = "osvj-audio-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+rustfft = "6"
+rodio = { version = "0.21", default-features = false, features = [
+  "playback",
+  "mp3",
+  "wav",
+  "flac",
+  "vorbis",
+  "mp4",
+] }

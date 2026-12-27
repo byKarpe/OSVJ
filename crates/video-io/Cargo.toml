@@ -1,0 +1,16 @@
+[package]
+name = "osvj-video-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+diagnostics = { package = "osvj-diagnostics", path = "../diagnostics" }
+dxv = { package = "osvj-dxv", path = "../dxv" }
+
+

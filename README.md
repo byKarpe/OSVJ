@@ -1,0 +1,152 @@
+# OpenSource VJ · OSVJ
+
+**Mezclador audiovisual VJ en directo**, con motor en **Rust** y una nueva interfaz de escritorio con estética **macOS / CleanMyMac** construida sobre **Tauri 2 + Svelte 5 + TypeScript**.
+
+![Rust](https://img.shields.io/badge/Rust-1.100+-000000?logo=rust&logoColor=white)
+![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
+
+Proyecto independiente: no contiene código, activos ni formatos de terceros y no busca compatibilidad binaria con ningún producto comercial.
+
+| Splash de precarga con caché | Estudio unificado |
+| --- | --- |
+| ![Splash](docs/images/splash.png) | ![Estudio](docs/images/estudio.png) |
+
+## Dos experiencias, un mismo proyecto
+
+| | **OSVJ Desktop UI** (`desktop/`) | **OSVJ Clásico** (`crates/app-shell/`) |
+| --- | --- | --- |
+| Interfaz | Tauri 2 + Svelte 5 + TypeScript | eframe / egui |
+| Estilo | Glass oscuro índigo/violeta, animaciones, splash | Tema Mac Seamless |
+| Estado | **v0.9 · base moderna en migración activa** | **v0.7 · motor completo** |
+| Sesión VJ | Biblioteca, monitores, lanzador 8 columnas × 4 capas, “Ahora sonando”, inspector | Composición GPU, audio, efectos, salidas, grabación, MIDI/OSC/DMX |
+
+### Novedades de la interfaz v0.9
+
+- **Estudio unificado:** biblioteca con miniaturas a la izquierda, transporte + monitores **EN VIVO / PREVIEW** + lanzador de clips en el centro, y **Ahora sonando** + selección a la derecha. Todo se ve en una sola ventana.
+- **Ventana Mac Seamless:** sin barra de título del sistema, semáforos propios, fondo continuo con halos de luz y superficies de cristal.
+- **Splash de precarga:** comprueba motor/shaders, lee la biblioteca y genera solo las miniaturas que falten o hayan cambiado, mostrando el progreso. Incluye **Arrancar sin precargar**.
+- **Caché persistente:** miniaturas en disco indexadas por ruta + tamaño + fecha de modificación + versión, y sello de caché de motor/shaders por versión del programa.
+- **Pregunta inicial DXV3:** si hay vídeos que no están en formato GPU, ofrece convertirlos a DXV3, usarlos sin convertir o no volver a preguntar.
+- **Monitor de recursos:** CPU, RAM, GPU, estado de `ffmpeg` y objetivo de FPS en el pie.
+- **Ajustes y convertidor** como paneles deslizantes de cristal integrados en el estudio, sin ventanas aparte.
+- **Backend Rust real:** el frontend consume los crates `project-model`, `project-format`, `media-library`, `video-io`, `dxv` y `diagnostics` mediante comandos Tauri tipados y tareas en segundo plano (`spawn_blocking`).
+
+> La interfaz v0.9 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
+
+## Motor y funcionalidades (OSVJ Clásico v0.7)
+
+- **Composición GPU (`wgpu`)** con 13 modos de mezcla, opacidad, transformaciones y presentación directa en ventana y salidas.
+- **DXV3 nativo en GPU:** demuxer `.mov`, decodificador DXT propio y texturas BC1/BC3 comprimidas; conversión a DXV3 con `ffmpeg` y cola que se pausa durante la reproducción o grabación.
+- **Vídeo y medios:** reproducción por `ffmpeg` en streaming, PNG/JPEG/WebP/BMP, GIF animado, secuencias de imágenes, audio (MP3, WAV, FLAC, OGG, M4A) y 9 generadores procedurales.
+- **Capas y efectos:** opacidad, crossfader A/B, máscaras, transiciones con curva, LFO sincronizado al BPM, piloto automático y 13 efectos más plugins declarativos.
+- **Salidas y grabación:** salidas múltiples con cortes, corrección de perspectiva, formas para pantallas LED, apagón y grabación MP4 H.264.
+- **Control en directo:** MIDI con MIDI learn, OSC por UDP y Art-Net/DMX.
+- **Proyecto:** formato `.osvj` versionado, guardado atómico, autosave y `OSVJ.exe --selftest`.
+
+## Empezar con la nueva interfaz (v0.9)
+
+Requisitos: **Node.js 20+**, **Rust 1.85+** (el repo fija `1.100.0` en `rust-toolchain.toml`) y **WebView2** (incluido en Windows 11).
+
+```powershell
+cd desktop
+npm install
+npm run tauri dev
+```
+
+Compilar el ejecutable:
+
+```powershell
+cd desktop
+npx tauri build --debug --no-bundle   # desarrollo
+npx tauri build --no-bundle           # release
+```
+
+El binario queda en `desktop/src-tauri/target/<perfil>/osvj-desktop.exe`.
+
+## Empezar con OSVJ Clásico (v0.7)
+
+```powershell
+cargo run -p osvj-app-shell                  # abre la interfaz egui
+cargo run -p osvj-app-shell -- --selftest    # autodiagnóstico sin ventana
+```
+
+Compilar el ejecutable de distribución:
+
+```powershell
+cargo build --release -p osvj-app-shell
+Copy-Item target\release\OSVJ.exe dist\OSVJ.exe
+```
+
+`ffmpeg` se busca en `OSVJ_FFMPEG`, junto al ejecutable, en `dist\ffmpeg` o en `PATH`.
+
+## Estructura del repositorio
+
+```text
+crates/
+  app-shell/       app clásica egui: estado, motor y UI; también expone el legacy CLI
+  dxv/             codificador, reproductor DXV3 y muxer QuickTime mínimo
+  project-model/   composición, capas, clips, efectos, salidas y cortes
+  project-format/  esquema versionado, guardado atómico y autosave
+  media-library/   generadores, imágenes, GIF, secuencias y miniaturas
+  transport/       reloj monotónico, BPM, beat/bar y cuantización
+  video-io/        reproducción DXV3 nativa y vídeo por ffmpeg en streaming
+  render-graph/    Frame RGBA, mezcla de capas y escalado
+  effects/         efectos nativos sobre frames
+  output-mapping/  cortes, lienzos y patrón de prueba
+  diagnostics/     logs, autosave y rutas de datos
+  audio-engine/    reproducción de audio y análisis de espectro (FFT)
+  control-midi/    entrada MIDI (midir)
+  control-osc/     servidor OSC por UDP
+  dmx/             salida Art-Net/DMX
+  recording/       grabación MP4 vía ffmpeg
+  plugin-api/      contrato de plugins declarativos
+desktop/
+  src/             Svelte 5 + TypeScript (estudio unificado, splash, paneles)
+  src-tauri/       backend Tauri/Rust conectado a los crates del motor
+docs/              especificación, arquitectura, guía rápida, control y matriz de funciones
+scripts/           verificación de arquitectura y pruebas de interfaz
+.github/workflows/ CI de formato, clippy, tests y licencias
+```
+
+## Verificación
+
+```powershell
+cargo check  --workspace
+cargo test   --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt    --all -- --check
+.\scripts\check-architecture.ps1
+
+cd desktop
+npm run build
+cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+Reglas de dependencia en `docs/ARCHITECTURE.md`; presupuesto de rendimiento y método de medida en `docs/PERF-BUDGET.md`.
+
+## Documentación
+
+| Documento | Para qué |
+| --- | --- |
+| `docs/QUICKSTART.md` | Guía de uso paso a paso, atajos y resolución de problemas |
+| `docs/CONTROL.md` | Mapa MIDI, direcciones OSC, canales DMX, grabación y plugins |
+| `docs/SPEC.md` | Contrato de producto: plataforma, modelo, tiempo real, criterios |
+| `docs/ARCHITECTURE.md` | Capas, dependencias permitidas, hilos y aislamiento |
+| `docs/FUNCTION-MATRIX.md` | Qué entra en cada versión y qué se aplaza |
+| `docs/USER-CASES.md` | Casos de usuario verificables |
+| `docs/PERF-BUDGET.md` | Presupuesto de frame/audio y método de medida |
+| `docs/CRATE-DECISIONS.md` | Dependencias, licencias y registro de decisiones |
+
+## Convenciones
+
+- Documentación de producto e interfaz en español; identificadores y comentarios de código en inglés cuando corresponde.
+- `rustfmt` y `clippy -D warnings` sin excepciones locales; los `allow` se justifican en el sitio.
+- `unsafe` aislado y comentado.
+- Un cambio de esquema de proyecto sube `schema_version` y añade su migración con fixture.
+- Ningún medio de prueba de terceros en el repositorio: se generan fixtures sintéticos.
+
+## Licencia
+
+La licencia del producto está pendiente de decisión (ver `docs/SPEC.md`, AC-13). Hasta que se registre una, el código no publica un identificador SPDX.

@@ -1,0 +1,37 @@
+[package]
+name = "osvj-app-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "OSVJ"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+project-model = { package = "osvj-project-model", path = "../project-model" }
+project-format = { package = "osvj-project-format", path = "../project-format" }
+media-library = { package = "osvj-media-library", path = "../media-library" }
+render-graph = { package = "osvj-render-graph", path = "../render-graph" }
+effects = { package = "osvj-effects", path = "../effects" }
+output-mapping = { package = "osvj-output-mapping", path = "../output-mapping" }
+transport = { package = "osvj-transport", path = "../transport" }
+video-io = { package = "osvj-video-io", path = "../video-io" }
+diagnostics = { package = "osvj-diagnostics", path = "../diagnostics" }
+audio-engine = { package = "osvj-audio-engine", path = "../audio-engine" }
+control-midi = { package = "osvj-control-midi", path = "../control-midi" }
+control-osc = { package = "osvj-control-osc", path = "../control-osc" }
+dmx = { package = "osvj-dmx", path = "../dmx" }
+recording = { package = "osvj-recording", path = "../recording" }
+dxv = { package = "osvj-dxv", path = "../dxv" }
+eframe.workspace = true
+image.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+

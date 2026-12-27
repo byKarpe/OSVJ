@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Los prototipos de Fase 0 son proyectos independientes con su propio lockfile:
+# no comparten dependencias con el producto y se miden por separado.
+exclude = ["poc", "desktop/src-tauri"]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "gif",
+  "webp",
+] }
+eframe = "0.38"
+rfd = "0.18"
+rayon = "1"
+
+# La licencia del producto sigue abierta (ver docs/SPEC.md, AC-13). No se declara
+# un identificador SPDX hasta que exista una decisión registrada.
+# license = "PENDIENTE"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# `unwrap`/`expect` se toleran en tests y en código de arranque; en los motores
+# (audio, render, decode) se revisan explícitamente por crate.
+unwrap_used = "allow"
+expect_used = "allow"
+# Varias dependencias transitivas mantienen versiones distintas de crates
+# pequeños (syn, miniz_oxide); no controlamos esas versiones desde el producto.
+multiple_crate_versions = "allow"
+
+# Las dependencias de desarrollo se compilan optimizadas: wgpu, ffmpeg y los
+# decoders son lentos en modo debug y falsean cualquier medición de latencia.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+strip = "debuginfo"
+

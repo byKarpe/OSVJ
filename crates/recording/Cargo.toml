@@ -1,0 +1,14 @@
+[package]
+name = "osvj-recording"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+render-graph = { package = "osvj-render-graph", path = "../render-graph" }
+video-io = { package = "osvj-video-io", path = "../video-io" }

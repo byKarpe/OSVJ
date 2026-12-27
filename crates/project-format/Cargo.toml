@@ -1,0 +1,16 @@
+[package]
+name = "osvj-project-format"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+project-model = { package = "osvj-project-model", path = "../project-model" }
+diagnostics = { package = "osvj-diagnostics", path = "../diagnostics" }
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true

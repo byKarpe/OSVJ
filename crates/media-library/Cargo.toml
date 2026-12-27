@@ -1,0 +1,19 @@
+[package]
+name = "osvj-media-library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+project-model = { package = "osvj-project-model", path = "../project-model" }
+render-graph = { package = "osvj-render-graph", path = "../render-graph" }
+image.workspace = true
+log.workspace = true
+rayon.workspace = true
+
+
+

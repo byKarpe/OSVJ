@@ -1,0 +1,50 @@
+# Política de dependencias de terceros (docs/SPEC.md §4 y docs/CRATE-DECISIONS.md).
+# Se ejecuta con `cargo deny check` en CI. Toda excepción debe quedar registrada
+# aquí con su motivo, no relajar la lista global.
+
+[graph]
+targets = [
+  { triple = "x86_64-pc-windows-msvc" },
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Copyleft débil permitido solo a nivel de fichero y con revisión previa.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "MPL-2.0",
+]
+# Copyleft fuerte (GPL, LGPL, AGPL) queda fuera del binario distribuido salvo
+# decisión registrada: ver "FFmpeg" en docs/CRATE-DECISIONS.md.
+confidence-threshold = 0.9
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+  # Evitar runtimes async duplicados en el mismo grafo de ejecución.
+  { name = "tokio", wrappers = [] },
+]
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,54 @@
+# OSVJ Desktop UI
+
+Nueva interfaz de **OpenSource VJ** construida con **Tauri 2 + Svelte 5 + TypeScript**, con el motor y la lógica de medios en Rust.
+
+## Requisitos
+
+- Node.js 20+ y npm
+- Rust 1.85+ con el toolchain del repositorio
+- WebView2 (incluido en Windows 11; en Windows 10 se puede instalar el runtime de Microsoft Edge WebView2)
+
+## Desarrollo
+
+```powershell
+cd desktop
+npm install
+npm run tauri dev
+```
+
+## Compilar
+
+```powershell
+cd desktop
+npx tauri build --debug --no-bundle
+# o release:
+npx tauri build --no-bundle
+```
+
+El ejecutable queda en `src-tauri/target/<perfil>/osvj-desktop.exe`.
+
+## Comandos Rust expuestos a la interfaz
+
+| Comando | Uso |
+| --- | --- |
+| `bootstrap` | Proyecto/autosave, ajustes, unidades y accesos rápidos |
+| `list_media` | Listado de carpetas y medios reconocidos |
+| `pick_folder` / `pick_video` | Selectores nativos de carpeta y vídeo |
+| `thumbnail` | Miniatura cacheada en disco (ruta + tamaño + fecha + versión) |
+| `prepare_engine_cache` | Sello de caché de motor/shaders por versión |
+| `resource_usage` | CPU y RAM del sistema |
+| `save_project` | Guarda el proyecto en el autosave `.osvj` |
+| `save_settings` | Actualiza `settings.json` conservando el resto de claves |
+| `convert_video` | Conversión real a DXV3 con `osvj-dxv` y `ffmpeg` |
+
+## Estructura
+
+```text
+desktop/
+  src/                 Svelte 5 + TypeScript (estudio unificado, splash, paneles)
+  src-tauri/           Backend Tauri/Rust conectado a los crates del workspace
+```
+
+## Estado
+
+Esta interfaz es la nueva base visual y de producto (pulido estilo macOS/CleanMyMac, splash de precarga con caché, monitor de recursos, biblioteca con miniaturas, lanzador de clips, ajustes y convertidor DXV3). La app clásica en egui (`crates/app-shell`) sigue disponible en el repositorio con el motor completo de composición, audio, MIDI/OSC/DMX y grabación.

@@ -1,0 +1,30 @@
+/target
+**/*.rs.bk
+*.pdb
+*.ilk
+
+# Artefactos de los prototipos de Fase 0
+/poc/**/target
+
+# Salidas de medicion, capturas y paquetes locales
+/artifacts
+/bench-results
+/dist/
+/OSVJ-*.zip
+
+# Nueva interfaz Tauri + Svelte
+/desktop/node_modules/
+/desktop/dist/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
+
+# Espacio de trabajo SDD y skills locales de agentes
+/.superpowers/
+/.opencode/
+/skills-lock.json
+
+# Configuracion local de editores
+.vscode/
+.idea/
+*.user
+.DS_Store
