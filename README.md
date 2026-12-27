@@ -24,6 +24,15 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 
 ### Novedades de la interfaz v0.10
 
+- **Selector de modo tras el splash:** al terminar la precarga la app pregunta si entrar en **Modo Estudio** (video, mapeo, DXV3) o **Modo LightShow** (consola DMX en vivo). Se puede cambiar de modo desde la barra superior o el menú.
+- **Modo LightShow (primera versión):**
+  - universos DMX configurables con salida Art-Net multiuniverso de 512 canales;
+  - parcheo de fixtures con perfil, modo, universo, dirección y grupo;
+  - catálogo integrado de perfiles genéricos (Beam, Wash, Spot, PAR, Strobe, Dimmer, Barra LED);
+  - buscador online de **Open Fixture Library** con caché local e importación de marcas/modelos reales;
+  - creador de fixtures con canales ordenados y funciones DMX;
+  - consola de pads: movimientos y efectos/colores aplicados a los fixtures o grupos seleccionados;
+  - botón **Mezclar efectos** con capa temporal: mantener presionado un pad (por ejemplo Strobe) lo superpone y al soltar vuelve automáticamente al efecto base.
 - **Estudio unificado:** biblioteca con miniaturas a la izquierda, transporte + monitores **EN VIVO / PREVIEW** + lanzador de clips en el centro, y **Ahora sonando** + selección a la derecha. Todo se ve en una sola ventana.
 - **Ventana Mac Seamless:** sin barra de título del sistema, semáforos propios, fondo continuo con halos de luz y superficies de cristal.
 - **Splash de precarga:** comprueba motor/shaders, lee la biblioteca y genera solo las miniaturas que falten o hayan cambiado, mostrando el progreso. Incluye **Arrancar sin precargar**.

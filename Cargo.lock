@@ -2689,6 +2689,8 @@ name = "osvj-dmx"
 version = "0.7.0"
 dependencies = [
  "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

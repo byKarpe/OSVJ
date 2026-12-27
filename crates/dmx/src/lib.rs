@@ -16,8 +16,13 @@
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
+pub mod lightshow;
+
 /// Canales DMX que ocupa el producto dentro del universo.
 pub const CHANNELS: usize = 16;
+
+/// Canales de un universo DMX completo.
+pub const UNIVERSE_CHANNELS: usize = 512;
 
 /// Estado del mezclador que se publica por DMX.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,7 +94,14 @@ pub fn map_state(state: &DmxState) -> [u8; CHANNELS] {
 /// Construye el paquete Art-Net `ArtDMX`.
 #[must_use]
 pub fn artdmx_packet(sequence: u8, universe: u16, channels: &[u8; CHANNELS]) -> Vec<u8> {
-    let mut packet = Vec::with_capacity(18 + CHANNELS);
+    artdmx_packet_channels(sequence, universe, channels)
+}
+
+/// Construye un `ArtDMX` con la cantidad de canales indicada (hasta 512).
+#[must_use]
+pub fn artdmx_packet_channels(sequence: u8, universe: u16, channels: &[u8]) -> Vec<u8> {
+    let len = channels.len().min(UNIVERSE_CHANNELS);
+    let mut packet = Vec::with_capacity(18 + len);
     packet.extend_from_slice(b"Art-Net\0");
     packet.extend_from_slice(&0x5000_u16.to_le_bytes()); // OpDmx
     packet.extend_from_slice(&[0, 14]); // versión 14
@@ -97,8 +109,8 @@ pub fn artdmx_packet(sequence: u8, universe: u16, channels: &[u8; CHANNELS]) -> 
     packet.push(0); // physical
     packet.push((universe & 0x00FF) as u8); // sub-uni
     packet.push(((universe >> 8) & 0x007F) as u8); // net
-    packet.extend_from_slice(&(CHANNELS as u16).to_be_bytes());
-    packet.extend_from_slice(channels);
+    packet.extend_from_slice(&(len as u16).to_be_bytes());
+    packet.extend_from_slice(&channels[..len]);
     packet
 }
 
@@ -226,6 +238,137 @@ impl Default for ArtNetSender {
     }
 }
 
+/// Emisor Art-Net de un universo completo de 512 canales.
+///
+/// A diferencia de [`ArtNetSender`], está pensado para el motor LightShow:
+/// cada universo tiene su propio destino IP/puerto y número de universo
+/// Art-Net, y se envía un paquete `ArtDMX` de 512 canales cuando cambia o
+/// como latido de presencia.
+pub struct UniverseSender {
+    socket: Option<UdpSocket>,
+    target: Option<SocketAddr>,
+    target_text: String,
+    universe: u16,
+    sequence: u8,
+    last_sent: Instant,
+    last_packet: [u8; UNIVERSE_CHANNELS],
+    sent: u64,
+    error: Option<String>,
+}
+
+impl UniverseSender {
+    /// Crea el emisor sin abrir socket.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            socket: None,
+            target: None,
+            target_text: String::new(),
+            universe: 0,
+            sequence: 0,
+            last_sent: Instant::now() - Duration::from_secs(1),
+            last_packet: [0; UNIVERSE_CHANNELS],
+            sent: 0,
+            error: None,
+        }
+    }
+
+    /// Configura destino (`ip` o `ip:puerto`, 6454 por defecto) y universo.
+    pub fn configure(&mut self, target: &str, universe: u16) -> Result<(), String> {
+        let universe = universe.min(0x7FFF);
+        if self.socket.is_some()
+            && self.target.is_some()
+            && self.target_text == target
+            && self.universe == universe
+        {
+            return Ok(());
+        }
+        let address = if target.contains(':') {
+            target.to_owned()
+        } else {
+            format!("{target}:6454")
+        };
+        let resolved = address
+            .to_socket_addrs()
+            .map_err(|e| format!("DMX: dirección «{address}» no válida: {e}"))?
+            .next()
+            .ok_or_else(|| format!("DMX: «{address}» no resuelve a ninguna IP"))?;
+        let socket = UdpSocket::bind("0.0.0.0:0")
+            .map_err(|e| format!("DMX: no se pudo abrir el socket: {e}"))?;
+        socket
+            .set_broadcast(true)
+            .map_err(|e| format!("DMX: no se pudo activar broadcast: {e}"))?;
+        self.target = Some(resolved);
+        self.target_text = target.to_owned();
+        self.socket = Some(socket);
+        self.universe = universe;
+        self.last_packet = [0; UNIVERSE_CHANNELS];
+        self.sent = 0;
+        self.error = None;
+        log::info!("DMX LightShow: Art-Net hacia {resolved}, universo {universe}");
+        Ok(())
+    }
+
+    /// Universo Art-Net configurado.
+    #[must_use]
+    pub fn universe(&self) -> u16 {
+        self.universe
+    }
+
+    /// Paquetes enviados.
+    #[must_use]
+    pub fn sent(&self) -> u64 {
+        self.sent
+    }
+
+    /// Último error de envío o configuración.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Envía el frame si cambió o si expiró el latido de 900 ms.
+    pub fn update(&mut self, channels: &[u8; UNIVERSE_CHANNELS]) -> bool {
+        let now = Instant::now();
+        let changed = channels != &self.last_packet;
+        if !changed && now.duration_since(self.last_sent) < Duration::from_millis(900) {
+            return false;
+        }
+        if !self.flush(channels) {
+            return false;
+        }
+        self.last_packet = *channels;
+        self.last_sent = now;
+        true
+    }
+
+    fn flush(&mut self, channels: &[u8; UNIVERSE_CHANNELS]) -> bool {
+        let (Some(socket), Some(target)) = (&self.socket, self.target) else {
+            return false;
+        };
+        self.sequence = self.sequence.wrapping_add(1);
+        let packet = artdmx_packet_channels(self.sequence, self.universe, channels);
+        match socket.send_to(&packet, target) {
+            Ok(_) => {
+                self.sent += 1;
+                self.error = None;
+                true
+            }
+            Err(err) => {
+                self.error = Some(format!("DMX: fallo al enviar: {err}"));
+                log::warn!("DMX: fallo al enviar: {err}");
+                false
+            }
+        }
+    }
+}
+
+impl Default for UniverseSender {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +409,32 @@ mod tests {
         assert_eq!(packet[15], 0x01);
         assert_eq!(packet[16..18], [0, CHANNELS as u8]);
         assert_eq!(&packet[18..], &channels);
+    }
+
+    #[test]
+    fn universe_sender_emits_512_channel_artdmx() {
+        let receiver = UdpSocket::bind("127.0.0.1:0").expect("receptor UDP");
+        let port = receiver.local_addr().expect("dirección local").port();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        let mut sender = UniverseSender::new();
+        sender
+            .configure(&format!("127.0.0.1:{port}"), 0x0123)
+            .expect("configurar emisor");
+        let mut channels = [0u8; UNIVERSE_CHANNELS];
+        channels[0] = 123;
+        channels[511] = 45;
+        assert!(sender.update(&channels));
+        let mut buffer = [0u8; 600];
+        let (len, _) = receiver.recv_from(&mut buffer).expect("paquete Art-Net");
+        assert_eq!(len, 18 + UNIVERSE_CHANNELS);
+        assert_eq!(&buffer[..8], b"Art-Net\0");
+        assert_eq!(buffer[14], 0x23);
+        assert_eq!(buffer[15], 0x01);
+        assert_eq!(u16::from_be_bytes([buffer[16], buffer[17]]), 512);
+        assert_eq!(buffer[18], 123);
+        assert_eq!(buffer[18 + 511], 45);
+        assert_eq!(sender.sent(), 1);
     }
 }

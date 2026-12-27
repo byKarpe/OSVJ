@@ -22,6 +22,7 @@ osvj-dxv = { path = "../../crates/dxv" }
 osvj-diagnostics = { path = "../../crates/diagnostics" }
 osvj-output-mapping = { path = "../../crates/output-mapping" }
 osvj-render-graph = { path = "../../crates/render-graph" }
+osvj-dmx = { path = "../../crates/dmx" }
 
 # En desarrollo (tauri dev / build --debug) el codificador DXV3 y el mapeo de
 # salidas se compilan optimizados para que convertir y previsualizar sea ágil.

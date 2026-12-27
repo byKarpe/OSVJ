@@ -43,6 +43,13 @@ El ejecutable queda en `src-tauri/target/<perfil>/osvj-desktop.exe`.
 | `convert_video` | Conversión real a DXV3 en caché con `osvj-dxv` y `ffmpeg` (reutiliza resultados y codifica en paralelo) |
 | `output_preview` | Renderiza una salida con `osvj-output-mapping` (cortes, formas, perspectiva y patrón de prueba) |
 | `open_external` | Abre enlaces permitidos de `github.com/byKarpe/OSVJ` para descargar actualizaciones |
+| `lightshow_snapshot` | Devuelve el show LightShow, catálogo, pads y estado Art-Net |
+| `lightshow_apply_config` | Guarda universos, parcheo, perfiles y ajustes del show |
+| `lightshow_apply_pad` | Aplica un pad de movimiento o efecto/color a los fixtures seleccionados |
+| `lightshow_set_override` | Activa/libera la capa temporal de “Mezclar efectos” |
+| `lightshow_set_controls` | Actualiza máster, negro, BPM, velocidades y salida Art-Net |
+| `lightshow_import_ofl` | Importa un fixture de Open Fixture Library al catálogo local |
+| `lightshow_add_profile` | Añade un perfil del creador de fixtures |
 
 ## Estructura
 

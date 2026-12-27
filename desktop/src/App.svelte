@@ -4,6 +4,7 @@
   import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
   import logoFull from './assets/logo-full.png';
   import logoMark from './assets/logo-mark.png';
+  import LightShow from './LightShow.svelte';
 
   interface DriveDto {
     name: string;
@@ -204,6 +205,8 @@
   let thumbRunning = 0;
   let resource = $state<ResourceDto>({ cpu: 0, ram: 0 });
   let phase = $state<'splash' | 'ready'>('splash');
+  let appMode = $state<'chooser' | 'studio' | 'lightshow'>('chooser');
+  let showModeChooser = $state(false);
   let skipRequested = false;
   let preloadPercent = $state(0);
   let preloadCached = $state(0);
@@ -810,7 +813,20 @@
 
   async function finishSplash() {
     phase = 'ready';
+    appMode = 'chooser';
+    showModeChooser = true;
+  }
+
+  async function chooseStudioMode() {
+    appMode = 'studio';
+    showModeChooser = false;
     await maybeAskConvert();
+  }
+
+  function chooseLightShowMode() {
+    appMode = 'lightshow';
+    showModeChooser = false;
+    convertPrompt = null;
   }
 
   async function maybeAskConvert() {
@@ -1237,54 +1253,64 @@
     </div>
 
     {#if phase === 'ready'}
-    <div class="menu-wrap">
-      <button class="pill ghost" onclick={() => (menuOpen = !menuOpen)}>
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          {@html icons.menu}
-        </svg>
-        Menú
-      </button>
-      {#if menuOpen}
-        <div class="menu-pop">
-          <button onclick={() => { menuOpen = false; openDir(null); }}>Abrir carpeta de medios…</button>
-          <button onclick={() => { menuOpen = false; persistProject(); }}>Guardar proyecto</button>
-          <button onclick={() => { menuOpen = false; panel = 'mapping'; }}>Mapeo de salida…</button>
-          <button onclick={() => { menuOpen = false; panel = 'convert'; }}>Convertir a DXV3…</button>
-          <div class="menu-sep"></div>
-          <button onclick={() => { menuOpen = false; panel = 'settings'; }}>Ajustes del programa</button>
+      {#if appMode === 'lightshow'}
+        <div class="titlebar-center" data-tauri-drag-region>
+          <span class="chip purple"><span class="dot"></span> Modo LightShow · DMX</span>
+        </div>
+        <div class="title-actions">
+          <button class="pill" onclick={() => (showModeChooser = true)}>Cambiar modo</button>
+        </div>
+      {:else if appMode === 'studio'}
+        <div class="menu-wrap">
+          <button class="pill ghost" onclick={() => (menuOpen = !menuOpen)}>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              {@html icons.menu}
+            </svg>
+            Menú
+          </button>
+          {#if menuOpen}
+            <div class="menu-pop">
+              <button onclick={() => { menuOpen = false; openDir(null); }}>Abrir carpeta de medios…</button>
+              <button onclick={() => { menuOpen = false; persistProject(); }}>Guardar proyecto</button>
+              <button onclick={() => { menuOpen = false; panel = 'mapping'; }}>Mapeo de salida…</button>
+              <button onclick={() => { menuOpen = false; panel = 'convert'; }}>Convertir a DXV3…</button>
+              <div class="menu-sep"></div>
+              <button onclick={() => { menuOpen = false; panel = 'settings'; }}>Ajustes del programa</button>
+              <button onclick={() => { menuOpen = false; showModeChooser = true; }}>Cambiar de modo…</button>
+            </div>
+          {/if}
+        </div>
+
+        <div class="titlebar-center" data-tauri-drag-region>
+          <label class="omnibox" data-tauri-drag-region>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              {@html icons.search}
+            </svg>
+            <input
+              bind:value={query}
+              placeholder="Buscar medios o escribir una carpeta…"
+              onkeydown={onSearchKeydown}
+              onfocus={() => { menuOpen = false; }}
+            />
+            <span class="kbd">Ctrl K</span>
+          </label>
+        </div>
+
+        <div class="title-actions">
+          {#if project}
+            <span class="chip purple"><span class="dot"></span> {project.name}</span>
+          {/if}
+          {#if boot}
+            <span class="chip" class:green={boot.ffmpeg_available}>{boot.ffmpeg_available ? 'ffmpeg listo' : 'sin ffmpeg'}</span>
+          {/if}
+          <button class="btn-primary" onclick={primaryAction}>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              {@html panel === 'convert' ? icons.convert : icons.save}
+            </svg>
+            {panel === 'settings' ? 'Guardar ajustes' : panel === 'convert' ? 'Elegir vídeo' : 'Guardar'}
+          </button>
         </div>
       {/if}
-    </div>
-
-    <div class="titlebar-center" data-tauri-drag-region>
-      <label class="omnibox" data-tauri-drag-region>
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          {@html icons.search}
-        </svg>
-        <input
-          bind:value={query}
-          placeholder="Buscar medios o escribir una carpeta…"
-          onkeydown={onSearchKeydown}
-          onfocus={() => { menuOpen = false; }}
-        />
-        <span class="kbd">Ctrl K</span>
-      </label>
-    </div>
-
-    <div class="title-actions">
-      {#if project}
-        <span class="chip purple"><span class="dot"></span> {project.name}</span>
-      {/if}
-      {#if boot}
-        <span class="chip" class:green={boot.ffmpeg_available}>{boot.ffmpeg_available ? 'ffmpeg listo' : 'sin ffmpeg'}</span>
-      {/if}
-      <button class="btn-primary" onclick={primaryAction}>
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          {@html panel === 'convert' ? icons.convert : icons.save}
-        </svg>
-        {panel === 'settings' ? 'Guardar ajustes' : panel === 'convert' ? 'Elegir vídeo' : 'Guardar'}
-      </button>
-    </div>
     {/if}
   </header>
 
@@ -1314,6 +1340,7 @@
   {/if}
 
   {#if phase === 'ready'}
+  {#if appMode === 'studio'}
   <div class="workspace">
     <nav class="sidebar">
       <button class="nav-item" class:active={panel === null} onclick={() => (panel = null)} title="Estudio">
@@ -2054,9 +2081,43 @@
       </footer>
     </div>
   </div>
+  {:else if appMode === 'lightshow'}
+    <LightShow onSwitchMode={() => (showModeChooser = true)} />
   {/if}
 
-  {#if convertPrompt}
+  {#if showModeChooser}
+    <div class="modal-backdrop mode-backdrop">
+      <div class="mode-chooser-card">
+        <div class="mode-chooser-head">
+          <img class="mode-chooser-logo" src={logoFull} alt="OpenSource VJ byKarpe" draggable="false" />
+          <div>
+            <h2>¿Cómo querés trabajar?</h2>
+            <p>Elegí el modo de esta sesión. Podés cambiar cuando quieras.</p>
+          </div>
+        </div>
+        <div class="mode-options">
+          <button class="mode-option" onclick={() => void chooseStudioMode()}>
+            <div class="mode-option-glyph">VIDEO</div>
+            <strong>Modo Estudio</strong>
+            <span>Video en vivo, mapeo de pantallas, carta de ajuste, lanzador de clips, DXV3 y convertidor.</span>
+            <small>Interfaz Tauri + Svelte</small>
+          </button>
+          <button class="mode-option lightshow" onclick={chooseLightShowMode}>
+            <div class="mode-option-glyph">DMX</div>
+            <strong>Modo LightShow</strong>
+            <span>Universos DMX, parcheo de fixtures, pads de movimiento, colores/efectos, mezcla temporal y Art-Net.</span>
+            <small>Consola de luces en vivo</small>
+          </button>
+        </div>
+        {#if appMode !== 'chooser'}
+          <button class="pill ghost" onclick={() => (showModeChooser = false)}>Volver a {appMode === 'lightshow' ? 'LightShow' : 'Estudio'}</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {/if}
+
+  {#if convertPrompt && appMode === 'studio'}
     <div class="modal-backdrop">
       <div class="modal-card">
         <div class="modal-icon">GPU</div>
@@ -2082,7 +2143,7 @@
     </div>
   {/if}
 
-  {#if batchProgress?.active && !batchModalHidden}
+  {#if batchProgress?.active && !batchModalHidden && appMode === 'studio'}
     <div class="modal-backdrop">
       <div class="modal-card">
         <div class="spinner"></div>
@@ -2099,7 +2160,7 @@
     </div>
   {/if}
 
-  {#if updatePrompt && !convertPrompt && !batchProgress?.active && phase === 'ready'}
+  {#if updatePrompt && !convertPrompt && !batchProgress?.active && !showModeChooser && phase === 'ready'}
     <div class="modal-backdrop">
       <div class="modal-card update-card">
         <div class="modal-icon">↑</div>

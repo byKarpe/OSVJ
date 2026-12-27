@@ -1,5 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+use osvj_dmx::lightshow::{
+    FixtureProfile, LightShow, LightShowController, PadInfo, UniverseStatus, effect_pads,
+    movement_pads,
+};
 use osvj_project_model::{
     BuiltinVisual, Clip, Composition, MediaSource, OutputConfig, SliceConfig, SliceShape,
 };
@@ -8,8 +12,8 @@ use std::hash::{Hash, Hasher};
 use std::mem::{size_of, zeroed};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::State;
 
 struct BackendState {
@@ -1213,13 +1217,163 @@ async fn convert_video(path: String, target_height: u32) -> Result<String, Strin
     .map_err(|err| err.to_string())?
 }
 
+#[derive(Clone)]
+struct LightShowHandle(Arc<Mutex<LightShowController>>);
+
+#[derive(Serialize)]
+struct LightShowSnapshotDto {
+    show: LightShow,
+    profiles: Vec<FixtureProfile>,
+    status: Vec<UniverseStatus>,
+    movement_pads: Vec<PadInfo>,
+    effect_pads: Vec<PadInfo>,
+}
+
+#[derive(Deserialize)]
+struct LightShowControls {
+    master: f32,
+    blackout: bool,
+    output_enabled: bool,
+    bpm: f32,
+    movement_size: f32,
+    movement_speed: f32,
+    effect_speed: f32,
+}
+
+fn build_lightshow_snapshot(controller: &LightShowController) -> LightShowSnapshotDto {
+    LightShowSnapshotDto {
+        show: controller.show().clone(),
+        profiles: controller.profiles(),
+        status: controller.universe_status(),
+        movement_pads: movement_pads(),
+        effect_pads: effect_pads(),
+    }
+}
+
+#[tauri::command]
+fn lightshow_snapshot(state: State<'_, LightShowHandle>) -> Result<LightShowSnapshotDto, String> {
+    let controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    Ok(build_lightshow_snapshot(&controller))
+}
+
+#[tauri::command]
+fn lightshow_apply_config(
+    state: State<'_, LightShowHandle>,
+    show: LightShow,
+) -> Result<LightShowSnapshotDto, String> {
+    let mut controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    controller.replace_show(show)?;
+    controller.save_if_dirty(true)?;
+    Ok(build_lightshow_snapshot(&controller))
+}
+
+#[tauri::command]
+fn lightshow_apply_pad(
+    state: State<'_, LightShowHandle>,
+    kind: String,
+    pad: String,
+) -> Result<LightShowSnapshotDto, String> {
+    let mut controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    controller.apply_pad(&kind, &pad)?;
+    Ok(build_lightshow_snapshot(&controller))
+}
+
+#[tauri::command]
+fn lightshow_set_override(
+    state: State<'_, LightShowHandle>,
+    pad: Option<String>,
+) -> Result<LightShowSnapshotDto, String> {
+    let mut controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    controller.set_override(pad)?;
+    Ok(build_lightshow_snapshot(&controller))
+}
+
+#[tauri::command]
+fn lightshow_set_controls(
+    state: State<'_, LightShowHandle>,
+    controls: LightShowControls,
+) -> Result<LightShowSnapshotDto, String> {
+    let mut controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    controller.set_controls(
+        controls.master,
+        controls.blackout,
+        controls.output_enabled,
+        controls.bpm,
+        controls.movement_size,
+        controls.movement_speed,
+        controls.effect_speed,
+    );
+    Ok(build_lightshow_snapshot(&controller))
+}
+
+#[tauri::command]
+fn lightshow_import_ofl(
+    state: State<'_, LightShowHandle>,
+    path: String,
+    data: String,
+) -> Result<LightShowSnapshotDto, String> {
+    let mut controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    controller.import_ofl(&path, &data)?;
+    controller.save_if_dirty(true)?;
+    Ok(build_lightshow_snapshot(&controller))
+}
+
+#[tauri::command]
+fn lightshow_add_profile(
+    state: State<'_, LightShowHandle>,
+    profile: FixtureProfile,
+) -> Result<LightShowSnapshotDto, String> {
+    let mut controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    controller.add_profile(profile)?;
+    controller.save_if_dirty(true)?;
+    Ok(build_lightshow_snapshot(&controller))
+}
+
 fn main() {
     let comp = osvj_project_format::load_autosave().unwrap_or_else(Composition::demo);
+    let lightshow_path = osvj_diagnostics::data_dir().join("lightshow.json");
+    let lightshow = Arc::new(Mutex::new(LightShowController::load_or_default(
+        lightshow_path,
+    )));
+    let tick_lightshow = Arc::clone(&lightshow);
+    let _ = std::thread::Builder::new()
+        .name("osvj-lightshow".to_owned())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(25));
+                if let Ok(mut controller) = tick_lightshow.lock() {
+                    controller.tick(Instant::now());
+                    let _ = controller.save_if_dirty(false);
+                }
+            }
+        });
     tauri::Builder::default()
         .manage(BackendState {
             comp: Mutex::new(comp),
         })
         .manage(ResourcesState::default())
+        .manage(LightShowHandle(lightshow))
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             list_media,
@@ -1233,7 +1387,14 @@ fn main() {
             save_project,
             save_settings,
             dxv_missing,
-            convert_video
+            convert_video,
+            lightshow_snapshot,
+            lightshow_apply_config,
+            lightshow_apply_pad,
+            lightshow_set_override,
+            lightshow_set_controls,
+            lightshow_import_ofl,
+            lightshow_add_profile
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar OSVJ");

@@ -1,0 +1,1164 @@
+﻿<script lang="ts">
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+
+  interface ChannelSpec {
+    name: string;
+    function: string;
+    open_value: number | null;
+    strobe_range: [number, number] | null;
+  }
+  interface FixtureMode {
+    name: string;
+    channels: ChannelSpec[];
+  }
+  interface FixtureProfile {
+    id: string;
+    manufacturer: string;
+    name: string;
+    category: string;
+    modes: FixtureMode[];
+    source: string;
+  }
+  interface UniverseConfig {
+    id: string;
+    name: string;
+    artnet_universe: number;
+    target: string;
+    enabled: boolean;
+  }
+  interface PatchedFixture {
+    id: string;
+    name: string;
+    profile_id: string;
+    mode_index: number;
+    universe_id: string;
+    address: number;
+    group: string;
+    movement: string;
+    effect: string;
+    invert_pan: boolean;
+    invert_tilt: boolean;
+    level: number;
+  }
+  interface LightShow {
+    schema_version: number;
+    name: string;
+    universes: UniverseConfig[];
+    fixtures: PatchedFixture[];
+    custom_profiles: FixtureProfile[];
+    selected_fixture_ids: string[];
+    mix_mode: boolean;
+    override_effect: string | null;
+    override_targets: string[];
+    master: number;
+    bpm: number;
+    movement_size: number;
+    movement_speed: number;
+    effect_speed: number;
+    output_enabled: boolean;
+    blackout: boolean;
+  }
+  interface PadInfo {
+    id: string;
+    label: string;
+    group: string;
+    color: string | null;
+  }
+  interface UniverseStatus {
+    id: string;
+    name: string;
+    artnet_universe: number;
+    target: string;
+    enabled: boolean;
+    sent: number;
+    error: string | null;
+  }
+  interface Snapshot {
+    show: LightShow;
+    profiles: FixtureProfile[];
+    status: UniverseStatus[];
+    movement_pads: PadInfo[];
+    effect_pads: PadInfo[];
+  }
+  interface OflEntry {
+    path: string;
+    label: string;
+  }
+  interface CreatorChannel {
+    name: string;
+    function: string;
+  }
+
+  let { onSwitchMode }: { onSwitchMode: () => void } = $props();
+
+  type Tab = 'pads' | 'fixtures' | 'catalog' | 'creator';
+
+  const creatorFunctions = [
+    { id: 'pan', label: 'Pan' },
+    { id: 'pan_fine', label: 'Pan fino' },
+    { id: 'tilt', label: 'Tilt' },
+    { id: 'tilt_fine', label: 'Tilt fino' },
+    { id: 'dimmer', label: 'Dimmer' },
+    { id: 'shutter', label: 'Shutter' },
+    { id: 'strobe', label: 'Strobe' },
+    { id: 'red', label: 'Rojo' },
+    { id: 'green', label: 'Verde' },
+    { id: 'blue', label: 'Azul' },
+    { id: 'white', label: 'Blanco' },
+    { id: 'amber', label: 'Ámbar' },
+    { id: 'ultraviolet', label: 'Ultravioleta' },
+    { id: 'color_wheel', label: 'Rueda de color' },
+    { id: 'gobo', label: 'Gobo' },
+    { id: 'prism', label: 'Prisma' },
+    { id: 'focus', label: 'Enfoque' },
+    { id: 'zoom', label: 'Zoom' },
+    { id: 'frost', label: 'Frost' },
+    { id: 'speed', label: 'Velocidad' },
+    { id: 'effect', label: 'Efecto' },
+    { id: 'macro', label: 'Macro' },
+    { id: 'other', label: 'Otro' },
+  ];
+
+  let loading = $state(true);
+  let error = $state<string | null>(null);
+  let show = $state<LightShow | null>(null);
+  let profiles = $state<FixtureProfile[]>([]);
+  let status = $state<UniverseStatus[]>([]);
+  let movementPads = $state<PadInfo[]>([]);
+  let effectPads = $state<PadInfo[]>([]);
+  let tab = $state<Tab>('pads');
+  let toast = $state<string | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let overridePad = $state<string | null>(null);
+  let catalogQuery = $state('');
+  let oflEntries = $state<OflEntry[]>([]);
+  let oflQuery = $state('');
+  let oflLoading = $state(false);
+  let oflLoaded = $state(false);
+  let oflError = $state<string | null>(null);
+  let oflImporting = $state<string | null>(null);
+  let creator = $state({
+    manufacturer: '',
+    name: '',
+    category: 'Moving Head',
+    mode: '12 canales',
+    channels: [
+      { name: 'Pan', function: 'pan' },
+      { name: 'Tilt', function: 'tilt' },
+      { name: 'Dimmer', function: 'dimmer' },
+      { name: 'Strobe', function: 'strobe' },
+      { name: 'Rojo', function: 'red' },
+      { name: 'Verde', function: 'green' },
+      { name: 'Azul', function: 'blue' },
+      { name: 'Blanco', function: 'white' },
+    ] as CreatorChannel[],
+  });
+
+  const OFL_CACHE_KEY = 'osvj.oflIndex.v1';
+
+  let targetIds = $derived.by(() => {
+    if (!show) return [] as string[];
+    if (show.selected_fixture_ids.length === 0) {
+      return show.fixtures.map((fixture) => fixture.id);
+    }
+    return show.selected_fixture_ids;
+  });
+
+  let groupNames = $derived.by(() => {
+    if (!show) return [] as string[];
+    const names: string[] = [];
+    for (const fixture of show.fixtures) {
+      const group = fixture.group.trim();
+      if (group && !names.includes(group)) names.push(group);
+    }
+    return names;
+  });
+
+  let baseMovement = $derived.by(() => {
+    if (!show) return null;
+    const targets = show.fixtures.filter((fixture) => isTarget(fixture.id));
+    if (targets.length === 0) return null;
+    const first = targets[0].movement;
+    return targets.every((fixture) => fixture.movement === first) ? first : null;
+  });
+
+  let baseEffect = $derived.by(() => {
+    if (!show) return null;
+    const targets = show.fixtures.filter((fixture) => isTarget(fixture.id));
+    if (targets.length === 0) return null;
+    const first = targets[0].effect;
+    return targets.every((fixture) => fixture.effect === first) ? first : null;
+  });
+
+  let builtinFiltered = $derived.by(() => {
+    const query = catalogQuery.trim().toLowerCase();
+    const builtins = profiles.filter((profile) => profile.id.startsWith('builtin:'));
+    if (!query) return builtins;
+    return builtins.filter((profile) =>
+      `${profile.manufacturer} ${profile.name} ${profile.category}`.toLowerCase().includes(query),
+    );
+  });
+
+  let oflFiltered = $derived.by(() => {
+    const query = oflQuery.trim().toLowerCase();
+    const list = query
+      ? oflEntries.filter(
+          (entry) =>
+            entry.path.toLowerCase().includes(query) || entry.label.toLowerCase().includes(query),
+        )
+      : oflEntries;
+    return list.slice(0, 80);
+  });
+
+  let oflMatchCount = $derived.by(() => {
+    const query = oflQuery.trim().toLowerCase();
+    if (!query) return oflEntries.length;
+    return oflEntries.filter(
+      (entry) =>
+        entry.path.toLowerCase().includes(query) || entry.label.toLowerCase().includes(query),
+    ).length;
+  });
+
+  function showToast(message: string) {
+    toast = message;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), 3200);
+  }
+
+  function adopt(snapshot: Snapshot) {
+    show = snapshot.show;
+    profiles = snapshot.profiles;
+    status = snapshot.status;
+    movementPads = snapshot.movement_pads;
+    effectPads = snapshot.effect_pads;
+    overridePad = snapshot.show.override_effect;
+  }
+
+  async function reload() {
+    try {
+      adopt(await invoke<Snapshot>('lightshow_snapshot'));
+      error = null;
+    } catch (err) {
+      error = String(err);
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function applyConfig() {
+    if (!show) return;
+    const payload = JSON.parse(JSON.stringify(show)) as LightShow;
+    try {
+      adopt(await invoke<Snapshot>('lightshow_apply_config', { show: payload }));
+    } catch (err) {
+      showToast(String(err));
+      await reload();
+    }
+  }
+
+  async function pushControls() {
+    if (!show) return;
+    try {
+      adopt(
+        await invoke<Snapshot>('lightshow_set_controls', {
+          controls: {
+            master: show.master,
+            blackout: show.blackout,
+            output_enabled: show.output_enabled,
+            bpm: show.bpm,
+            movement_size: show.movement_size,
+            movement_speed: show.movement_speed,
+            effect_speed: show.effect_speed,
+          },
+        }),
+      );
+    } catch (err) {
+      showToast(String(err));
+    }
+  }
+
+  function isTarget(id: string): boolean {
+    if (!show) return false;
+    return (
+      show.selected_fixture_ids.length === 0 || show.selected_fixture_ids.includes(id)
+    );
+  }
+
+  function isFixtureSelected(id: string): boolean {
+    return isTarget(id);
+  }
+
+  function toggleFixture(id: string) {
+    if (!show) return;
+    const current = isTarget(id)
+      ? show.fixtures.map((fixture) => fixture.id)
+      : [...show.selected_fixture_ids];
+    const next = current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id];
+    show.selected_fixture_ids =
+      next.length === show.fixtures.length ? [] : next;
+    void applyConfig();
+  }
+
+  function selectAllFixtures() {
+    if (!show) return;
+    show.selected_fixture_ids = [];
+    void applyConfig();
+  }
+
+  function selectGroup(group: string) {
+    if (!show) return;
+    const ids = show.fixtures
+      .filter((fixture) => fixture.group.trim() === group)
+      .map((fixture) => fixture.id);
+    show.selected_fixture_ids = ids.length === show.fixtures.length ? [] : ids;
+    void applyConfig();
+  }
+
+  function padLabel(id: string | null): string {
+    if (!id) return 'Mixto';
+    return (
+      [...movementPads, ...effectPads].find((pad) => pad.id === id)?.label ??
+      id.replace(/^(mov|fx)\./, '')
+    );
+  }
+
+  async function applyBasePad(kind: 'movement' | 'effect', pad: string) {
+    try {
+      adopt(await invoke<Snapshot>('lightshow_apply_pad', { kind, pad }));
+    } catch (err) {
+      showToast(String(err));
+    }
+  }
+
+  function effectPointerDown(event: PointerEvent, pad: string) {
+    if (!show?.mix_mode) return;
+    event.preventDefault();
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch {
+      // sin captura de puntero el release sigue funcionando si queda dentro del pad
+    }
+    overridePad = pad;
+    void invoke<Snapshot>('lightshow_set_override', { pad })
+      .then(adopt)
+      .catch((err) => showToast(String(err)));
+  }
+
+  function effectPointerUp(pad: string) {
+    if (!show?.mix_mode || overridePad !== pad) return;
+    overridePad = null;
+    void invoke<Snapshot>('lightshow_set_override', { pad: null })
+      .then(adopt)
+      .catch((err) => showToast(String(err)));
+  }
+
+  async function toggleMixMode() {
+    if (!show) return;
+    const next = !show.mix_mode;
+    if (!next) {
+      overridePad = null;
+      try {
+        adopt(await invoke<Snapshot>('lightshow_set_override', { pad: null }));
+      } catch {
+        // seguimos apagando el modo mezcla igualmente
+      }
+    }
+    if (!show) return;
+    show.mix_mode = next;
+    await applyConfig();
+  }
+
+  function profileById(id: string): FixtureProfile | undefined {
+    return profiles.find((profile) => profile.id === id);
+  }
+
+  function channelsFor(fixture: PatchedFixture): number {
+    const profile = profileById(fixture.profile_id);
+    const mode = profile?.modes[fixture.mode_index] ?? profile?.modes[0];
+    return Math.max(mode?.channels.length ?? 1, 1);
+  }
+
+  function nextFreeAddress(universeId: string, channels: number): number | null {
+    if (!show) return null;
+    const used = new Uint8Array(512);
+    for (const fixture of show.fixtures) {
+      if (fixture.universe_id !== universeId) continue;
+      const count = channelsFor(fixture);
+      for (let i = 0; i < count; i += 1) {
+        const index = fixture.address - 1 + i;
+        if (index >= 0 && index < 512) used[index] = 1;
+      }
+    }
+    for (let start = 0; start + channels <= 512; start += 1) {
+      let free = true;
+      for (let i = 0; i < channels; i += 1) {
+        if (used[start + i]) {
+          free = false;
+          break;
+        }
+      }
+      if (free) return start + 1;
+    }
+    return null;
+  }
+
+  async function addFixture(profile?: FixtureProfile, silent = false) {
+    if (!show) return;
+    const selectedProfile =
+      profile ?? profiles.find((item) => item.id === 'builtin:beam16') ?? profiles[0];
+    if (!selectedProfile) {
+      showToast('No hay perfiles disponibles');
+      return;
+    }
+    const universe = show.universes[0];
+    if (!universe) {
+      showToast('Añadí primero un universo DMX');
+      return;
+    }
+    const channels = selectedProfile.modes[0]?.channels.length ?? 1;
+    const address = nextFreeAddress(universe.id, channels);
+    if (address === null) {
+      showToast('No hay direcciones libres en el universo para ese fixture');
+      return;
+    }
+    const id = `f${Date.now().toString(36)}${Math.floor(Math.random() * 999)}`;
+    const baseName = selectedProfile.name.replace(/\s+\d+CH$/i, '').trim();
+    const fixture: PatchedFixture = {
+      id,
+      name: `${baseName} ${show.fixtures.length + 1}`,
+      profile_id: selectedProfile.id,
+      mode_index: 0,
+      universe_id: universe.id,
+      address,
+      group: '',
+      movement: 'mov.center',
+      effect: 'fx.white',
+      invert_pan: false,
+      invert_tilt: false,
+      level: 1,
+    };
+    show.fixtures.push(fixture);
+    if (show.selected_fixture_ids.length > 0) {
+      show.selected_fixture_ids = [...show.selected_fixture_ids, id];
+    }
+    await applyConfig();
+    if (!silent) showToast(`${fixture.name} añadido en ${universe.name} · dirección ${address}`);
+  }
+
+  function removeFixture(id: string) {
+    if (!show) return;
+    show.fixtures = show.fixtures.filter((fixture) => fixture.id !== id);
+    show.selected_fixture_ids = show.selected_fixture_ids.filter((item) => item !== id);
+    void applyConfig();
+  }
+
+  function addUniverse() {
+    if (!show) return;
+    const maxArtnet = Math.max(...show.universes.map((universe) => universe.artnet_universe), -1);
+    const previous = show.universes[show.universes.length - 1];
+    show.universes.push({
+      id: `u${Date.now().toString(36)}${Math.floor(Math.random() * 999)}`,
+      name: `Universo ${show.universes.length + 1}`,
+      artnet_universe: Math.min(32767, maxArtnet + 1),
+      target: previous?.target ?? '127.0.0.1',
+      enabled: true,
+    });
+    void applyConfig();
+  }
+
+  function removeUniverse(id: string) {
+    if (!show || show.universes.length <= 1) return;
+    show.universes = show.universes.filter((universe) => universe.id !== id);
+    const removedFixtures = show.fixtures
+      .filter((fixture) => fixture.universe_id === id)
+      .map((fixture) => fixture.id);
+    show.fixtures = show.fixtures.filter((fixture) => fixture.universe_id !== id);
+    show.selected_fixture_ids = show.selected_fixture_ids.filter(
+      (item) => !removedFixtures.includes(item),
+    );
+    void applyConfig();
+  }
+
+  function universeStatus(id: string): UniverseStatus | undefined {
+    return status.find((item) => item.id === id);
+  }
+
+  function addCreatorChannel() {
+    creator.channels.push({
+      name: `Canal ${creator.channels.length + 1}`,
+      function: 'other',
+    });
+  }
+
+  function removeCreatorChannel(index: number) {
+    if (creator.channels.length <= 1) return;
+    creator.channels.splice(index, 1);
+  }
+
+  function slug(value: string): string {
+    return value
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+  }
+
+  async function saveCreatorProfile() {
+    if (!creator.name.trim()) {
+      showToast('Escribí un nombre de modelo para el fixture');
+      return;
+    }
+    const channels: ChannelSpec[] = creator.channels
+      .filter((channel) => channel.name.trim())
+      .map((channel) => ({
+        name: channel.name.trim(),
+        function: channel.function,
+        open_value: channel.function === 'shutter' ? 255 : null,
+        strobe_range: null,
+      }));
+    if (channels.length === 0) {
+      showToast('El fixture necesita al menos un canal');
+      return;
+    }
+    const profile: FixtureProfile = {
+      id: `user:${slug(creator.manufacturer || 'usuario')}:${slug(creator.name)}:${Date.now().toString(36)}`,
+      manufacturer: creator.manufacturer.trim() || 'Usuario',
+      name: creator.name.trim(),
+      category: creator.category.trim() || 'Personalizado',
+      modes: [
+        {
+          name: creator.mode.trim() || 'Modo 1',
+          channels,
+        },
+      ],
+      source: 'Usuario',
+    };
+    try {
+      adopt(await invoke<Snapshot>('lightshow_add_profile', { profile }));
+      showToast(`Perfil creado: ${profile.name}`);
+      tab = 'fixtures';
+    } catch (err) {
+      showToast(String(err));
+    }
+  }
+
+  async function loadOflIndex(force = false) {
+    if (!force && oflLoaded) return;
+    if (!force) {
+      try {
+        const cached = localStorage.getItem(OFL_CACHE_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached) as { time?: number; items?: OflEntry[] };
+          if (
+            parsed.time &&
+            Date.now() - parsed.time < 86_400_000 &&
+            Array.isArray(parsed.items) &&
+            parsed.items.length > 0
+          ) {
+            oflEntries = parsed.items;
+            oflLoaded = true;
+            return;
+          }
+        }
+      } catch {
+        // caché local corrupta: se vuelve a descargar
+      }
+    }
+    oflLoading = true;
+    oflError = null;
+    try {
+      const response = await fetch(
+        'https://api.github.com/repos/OpenLightingProject/open-fixture-library/git/trees/master?recursive=1',
+        { headers: { Accept: 'application/vnd.github+json' } },
+      );
+      if (!response.ok) throw new Error(`GitHub respondió ${response.status}`);
+      const data = (await response.json()) as {
+        tree?: { path?: string; type?: string }[];
+      };
+      const items: OflEntry[] = (data.tree ?? [])
+        .filter(
+          (entry) =>
+            entry.type === 'blob' &&
+            typeof entry.path === 'string' &&
+            entry.path.startsWith('fixtures/') &&
+            entry.path.endsWith('.json'),
+        )
+        .map((entry) => {
+          const fixturePath = (entry.path as string).slice('fixtures/'.length);
+          return {
+            path: fixturePath,
+            label: fixturePath
+              .replace(/\.json$/i, '')
+              .replace(/\//g, ' · ')
+              .replace(/-/g, ' '),
+          };
+        });
+      oflEntries = items;
+      oflLoaded = true;
+      try {
+        localStorage.setItem(OFL_CACHE_KEY, JSON.stringify({ time: Date.now(), items }));
+      } catch {
+        // sin localStorage el índice sigue en memoria
+      }
+    } catch (err) {
+      oflError = String(err);
+    } finally {
+      oflLoading = false;
+    }
+  }
+
+  async function importOfl(entry: OflEntry) {
+    if (!show) return;
+    oflImporting = entry.path;
+    try {
+      const url = `https://raw.githubusercontent.com/OpenLightingProject/open-fixture-library/master/fixtures/${entry.path}`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.text();
+      const snapshot = await invoke<Snapshot>('lightshow_import_ofl', {
+        path: entry.path,
+        data,
+      });
+      adopt(snapshot);
+      const imported = snapshot.profiles.find((profile) => profile.source.includes(entry.path));
+      if (imported) {
+        await addFixture(imported, true);
+        showToast(`Importado y añadido: ${imported.manufacturer} · ${imported.name}`);
+      } else {
+        showToast('Fixture importado al catálogo local');
+      }
+    } catch (err) {
+      showToast(`No se pudo importar: ${String(err)}`);
+    } finally {
+      oflImporting = null;
+    }
+  }
+
+  onMount(() => {
+    void reload();
+    void loadOflIndex(false);
+    const timer = setInterval(async () => {
+      try {
+        const snapshot = await invoke<Snapshot>('lightshow_snapshot');
+        status = snapshot.status;
+      } catch {
+        // el sondeo de estado no debe interrumpir la consola
+      }
+    }, 900);
+    return () => clearInterval(timer);
+  });
+</script>
+
+<div class="workspace lightshow-workspace">
+  <nav class="sidebar ls-sidebar">
+    <button class="nav-item" class:active={tab === 'pads'} onclick={() => (tab = 'pads')} title="Pads">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <rect x="3" y="5" width="7" height="6" rx="2"/><rect x="14" y="5" width="7" height="6" rx="2"/>
+        <rect x="3" y="14" width="7" height="6" rx="2"/><rect x="14" y="14" width="7" height="6" rx="2"/>
+      </svg>
+      <span>Pads</span>
+    </button>
+    <button class="nav-item" class:active={tab === 'fixtures'} onclick={() => (tab = 'fixtures')} title="Fixtures y universos">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v5M12 16v5M5 8l4 3M19 8l-4 3M5 17l4-3M19 17l-4-3"/><circle cx="12" cy="12" r="3.5"/>
+      </svg>
+      <span>Fixtures</span>
+    </button>
+    <button class="nav-item" class:active={tab === 'catalog'} onclick={() => { tab = 'catalog'; void loadOflIndex(false); }} title="Catálogo de fixtures">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 5h16v14H4zM4 10h16M9 10v9"/>
+      </svg>
+      <span>Catálogo</span>
+    </button>
+    <button class="nav-item" class:active={tab === 'creator'} onclick={() => (tab = 'creator')} title="Creador de fixtures">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>
+      </svg>
+      <span>Creador</span>
+    </button>
+    <div class="sidebar-spacer"></div>
+    <span class="chip" class:green={show?.output_enabled && !show?.blackout} title="Salida Art-Net"><span class="dot"></span> DMX</span>
+  </nav>
+
+  <div class="main ls-main">
+    {#if loading}
+      <div class="empty-state" style="margin: 40px;">
+        <div class="spinner"></div>
+        <span>Cargando LightShow…</span>
+      </div>
+    {:else if error}
+      <div class="empty-state" style="margin: 40px;">
+        <strong>No se pudo iniciar LightShow</strong>
+        <span>{error}</span>
+      </div>
+    {:else if show}
+      <div class="ls-content">
+        <div class="panel ls-topbar">
+          <div class="ls-title">
+            <h1>LightShow</h1>
+            <p>Consola de luces en vivo · Art-Net multiuniverso</p>
+          </div>
+          <div class="ls-top-controls">
+            <label class="ls-control">
+              <span>Master</span>
+              <input type="range" min="0" max="1" step="0.01" bind:value={show.master} onchange={pushControls} />
+              <b>{Math.round(show.master * 100)}%</b>
+            </label>
+            <label class="ls-control compact">
+              <span>BPM</span>
+              <input class="num-input" type="number" min="40" max="240" step="1" bind:value={show.bpm} onchange={pushControls} />
+            </label>
+            <label class="ls-toggle-label">
+              <input type="checkbox" bind:checked={show.output_enabled} onchange={pushControls} />
+              Salida Art-Net
+            </label>
+            <button
+              class="pill"
+              class:blackout={show.blackout}
+              onclick={() => { if (show) { show.blackout = !show.blackout; void pushControls(); } }}
+              title="Apagón general"
+            >
+              Negro
+            </button>
+          </div>
+        </div>
+
+        {#if tab === 'pads'}
+          <div class="panel ls-fixture-selector">
+            <div class="ls-section-head">
+              <div>
+                <strong>Fixtures seleccionados</strong>
+                <small>{targetIds.length} de {show.fixtures.length} fixture(s) reciben los pads</small>
+              </div>
+              <div class="actions-row">
+                <button class="pill ghost" class:active={show.selected_fixture_ids.length === 0} onclick={selectAllFixtures}>Todos</button>
+                {#each groupNames as group (group)}
+                  <button class="pill ghost" onclick={() => selectGroup(group)}>{group}</button>
+                {/each}
+              </div>
+            </div>
+            {#if show.fixtures.length === 0}
+              <div class="ls-empty">
+                Todavía no hay fixtures parcheados. Andá a
+                <button class="ls-link" onclick={() => (tab = 'fixtures')}>Fixtures</button>
+                o al
+                <button class="ls-link" onclick={() => { tab = 'catalog'; void loadOflIndex(false); }}>Catálogo</button>
+                para añadir uno.
+              </div>
+            {:else}
+              <div class="ls-fixture-chips">
+                {#each show.fixtures as fixture (fixture.id)}
+                  <button
+                    class="ls-fixture-chip"
+                    class:selected={isFixtureSelected(fixture.id)}
+                    onclick={() => toggleFixture(fixture.id)}
+                    title={`${fixture.name} · ${fixture.group || 'Sin grupo'} · ${fixture.movement} / ${fixture.effect}`}
+                  >
+                    <span class="dot"></span>
+                    <span>{fixture.name}</span>
+                    <small>{fixture.group || '—'}</small>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          <div class="ls-pads-grid">
+            <div class="panel ls-pad-panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Movimientos</strong>
+                  <small>Aplican a los fixtures seleccionados</small>
+                </div>
+                <span class="chip purple">{baseMovement ? padLabel(baseMovement) : 'Mixto'}</span>
+              </div>
+              <div class="ls-pad-grid">
+                {#each movementPads as pad (pad.id)}
+                  <button
+                    class="ls-pad movement"
+                    class:active={baseMovement === pad.id}
+                    onclick={() => void applyBasePad('movement', pad.id)}
+                  >
+                    <span class="ls-pad-label">{pad.label}</span>
+                    <span class="ls-pad-id">{pad.id.replace('mov.', '')}</span>
+                  </button>
+                {/each}
+              </div>
+              <div class="ls-sliders">
+                <label class="ls-control">
+                  <span>Tamaño</span>
+                  <input type="range" min="0" max="1.5" step="0.01" bind:value={show.movement_size} onchange={pushControls} />
+                  <b>{Math.round(show.movement_size * 100)}%</b>
+                </label>
+                <label class="ls-control">
+                  <span>Velocidad</span>
+                  <input type="range" min="0.2" max="3" step="0.05" bind:value={show.movement_speed} onchange={pushControls} />
+                  <b>{show.movement_speed.toFixed(2)}x</b>
+                </label>
+              </div>
+            </div>
+
+            <div class="panel ls-pad-panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Efectos y colores</strong>
+                  <small>
+                    {show.mix_mode
+                      ? 'Mezcla activa: mantené presionado un pad para superponerlo; al soltar vuelve el efecto base.'
+                      : 'Clic para aplicar el efecto/color base a los fixtures seleccionados.'}
+                  </small>
+                </div>
+                <button
+                  class="ls-mix-btn"
+                  class:active={show.mix_mode}
+                  onclick={toggleMixMode}
+                  title="Superposición temporal de efectos y colores"
+                >
+                  Mezclar efectos
+                </button>
+              </div>
+              <div class="ls-pad-grid effects">
+                {#each effectPads as pad (pad.id)}
+                  <button
+                    class="ls-pad effect"
+                    class:color-pad={pad.group === 'color'}
+                    class:active={baseEffect === pad.id && !show.mix_mode}
+                    class:active-base={baseEffect === pad.id && show.mix_mode}
+                    class:override={show.override_effect === pad.id}
+                    style={pad.color ? `--pad-color:${pad.color}` : ''}
+                    onclick={() => { if (!show?.mix_mode) void applyBasePad('effect', pad.id); }}
+                    onpointerdown={(event) => effectPointerDown(event, pad.id)}
+                    onpointerup={() => effectPointerUp(pad.id)}
+                    onpointercancel={() => effectPointerUp(pad.id)}
+                    title={show.mix_mode ? 'Mantener presionado para superponer' : 'Aplicar como efecto base'}
+                  >
+                    {#if pad.group === 'color'}
+                      <span class="ls-color-dot" style={`background:${pad.color}`}></span>
+                    {/if}
+                    <span class="ls-pad-label">{pad.label}</span>
+                    {#if pad.group !== 'color'}
+                      <span class="ls-pad-id">{pad.id.replace('fx.', '')}</span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+              <div class="ls-sliders">
+                <label class="ls-control">
+                  <span>Velocidad efecto</span>
+                  <input type="range" min="0.2" max="3" step="0.05" bind:value={show.effect_speed} onchange={pushControls} />
+                  <b>{show.effect_speed.toFixed(2)}x</b>
+                </label>
+                <span class="ls-mix-state" class:active={show.mix_mode}>
+                  {show.mix_mode ? 'MEZCLA TEMPORAL ACTIVA' : 'CAPA BASE'}
+                </span>
+              </div>
+            </div>
+          </div>
+        {:else if tab === 'fixtures'}
+          <div class="panel ls-panel">
+            <div class="ls-section-head">
+              <div>
+                <strong>Universos DMX</strong>
+                <small>Art-Net multiuniverso · 512 canales por universo</small>
+              </div>
+              <button class="pill" onclick={addUniverse}>Añadir universo</button>
+            </div>
+            <div class="ls-universe-list">
+              {#each show.universes as universe, index (universe.id)}
+                <div class="ls-universe-card">
+                  <div class="ls-universe-head">
+                    <span class="chip purple">U{index + 1}</span>
+                    <input
+                      class="map-input"
+                      value={universe.name}
+                      oninput={(event) => { universe.name = event.currentTarget.value; }}
+                      onchange={() => void applyConfig()}
+                    />
+                  </div>
+                  <div class="ls-universe-fields">
+                    <label class="map-field">
+                      <span>Universo Art-Net</span>
+                      <input
+                        class="num-input"
+                        type="number"
+                        min="0"
+                        max="32767"
+                        value={universe.artnet_universe}
+                        onchange={(event) => {
+                          universe.artnet_universe = Math.max(0, Math.min(32767, Number(event.currentTarget.value) || 0));
+                          void applyConfig();
+                        }}
+                      />
+                    </label>
+                    <label class="map-field">
+                      <span>Destino IP</span>
+                      <input
+                        class="map-input"
+                        value={universe.target}
+                        oninput={(event) => { universe.target = event.currentTarget.value; }}
+                        onchange={() => void applyConfig()}
+                      />
+                    </label>
+                    <label class="map-check">
+                      <input
+                        type="checkbox"
+                        checked={universe.enabled}
+                        onchange={(event) => { universe.enabled = event.currentTarget.checked; void applyConfig(); }}
+                      />
+                      Enviar
+                    </label>
+                    <button
+                      class="pill ghost"
+                      onclick={() => removeUniverse(universe.id)}
+                      disabled={show.universes.length <= 1}
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                  <div class="ls-universe-status">
+                    <span class="chip" class:green={!!universeStatus(universe.id)?.sent && !universeStatus(universe.id)?.error}>
+                      {universeStatus(universe.id)?.sent ?? 0} paquete(s)
+                    </span>
+                    {#if universeStatus(universe.id)?.error}
+                      <span class="chip yellow" title={universeStatus(universe.id)?.error ?? ''}>Error de envío</span>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+
+          <div class="panel ls-panel">
+            <div class="ls-section-head">
+              <div>
+                <strong>Parcheo de fixtures</strong>
+                <small>{show.fixtures.length} fixture(s) · perfil, modo, universo y dirección DMX</small>
+              </div>
+              <button class="btn-primary small" onclick={() => void addFixture()}>Añadir fixture</button>
+            </div>
+            {#if show.fixtures.length === 0}
+              <div class="ls-empty">Sin fixtures. Añadí uno y elegí perfil, modo, universo y dirección.</div>
+            {:else}
+              <div class="ls-fixture-table">
+                <div class="ls-fixture-row ls-fixture-header">
+                  <span>Nombre</span><span>Perfil</span><span>Modo</span><span>Universo</span><span>Dirección</span><span>Grupo</span><span></span>
+                </div>
+                {#each show.fixtures as fixture (fixture.id)}
+                  <div class="ls-fixture-row">
+                    <input
+                      class="map-input"
+                      value={fixture.name}
+                      oninput={(event) => { fixture.name = event.currentTarget.value; }}
+                      onchange={() => void applyConfig()}
+                    />
+                    <select
+                      class="map-select"
+                      value={fixture.profile_id}
+                      onchange={(event) => {
+                        fixture.profile_id = event.currentTarget.value;
+                        fixture.mode_index = 0;
+                        void applyConfig();
+                      }}
+                    >
+                      {#each profiles as profile (profile.id)}
+                        <option value={profile.id}>{profile.manufacturer} · {profile.name}</option>
+                      {/each}
+                    </select>
+                    <select
+                      class="map-select"
+                      value={fixture.mode_index}
+                      onchange={(event) => {
+                        fixture.mode_index = Number(event.currentTarget.value);
+                        void applyConfig();
+                      }}
+                    >
+                      {#each profileById(fixture.profile_id)?.modes ?? [] as mode, modeIndex (modeIndex)}
+                        <option value={modeIndex}>{mode.name} ({mode.channels.length}ch)</option>
+                      {/each}
+                    </select>
+                    <select
+                      class="map-select"
+                      value={fixture.universe_id}
+                      onchange={(event) => {
+                        fixture.universe_id = event.currentTarget.value;
+                        void applyConfig();
+                      }}
+                    >
+                      {#each show.universes as universe, index (universe.id)}
+                        <option value={universe.id}>U{index + 1} · {universe.name}</option>
+                      {/each}
+                    </select>
+                    <div class="ls-address-cell">
+                      <input
+                        class="num-input"
+                        type="number"
+                        min="1"
+                        max={Math.max(1, 513 - channelsFor(fixture))}
+                        value={fixture.address}
+                        onchange={(event) => {
+                          fixture.address = Math.max(
+                            1,
+                            Math.min(513 - channelsFor(fixture), Number(event.currentTarget.value) || 1),
+                          );
+                          void applyConfig();
+                        }}
+                      />
+                      <small>1–{channelsFor(fixture)}</small>
+                    </div>
+                    <input
+                      class="map-input"
+                      value={fixture.group}
+                      placeholder="Grupo"
+                      oninput={(event) => { fixture.group = event.currentTarget.value; }}
+                      onchange={() => void applyConfig()}
+                    />
+                    <button class="mini-btn danger" onclick={() => removeFixture(fixture.id)} title="Eliminar fixture">×</button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {:else if tab === 'catalog'}
+          <div class="ls-catalog-grid">
+            <div class="panel ls-panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Catálogo integrado</strong>
+                  <small>Perfiles genéricos listos para parchear</small>
+                </div>
+              </div>
+              <input class="map-input wide ls-search" placeholder="Buscar fixture integrado…" bind:value={catalogQuery} />
+              <div class="ls-catalog-list">
+                {#each builtinFiltered as profile (profile.id)}
+                  <div class="ls-catalog-item">
+                    <div>
+                      <strong>{profile.name}</strong>
+                      <small>{profile.manufacturer} · {profile.category} · {profile.modes[0]?.channels.length ?? 0} canales</small>
+                    </div>
+                    <button class="pill" onclick={() => void addFixture(profile)}>Añadir</button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+
+            <div class="panel ls-panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Open Fixture Library (online)</strong>
+                  <small>Catálogo abierto por marca/modelo, con caché local</small>
+                </div>
+                <button class="pill" onclick={() => void loadOflIndex(true)} disabled={oflLoading}>
+                  {oflLoading ? 'Cargando…' : 'Actualizar índice'}
+                </button>
+              </div>
+              {#if oflError}
+                <p class="hint">Sin conexión con el catálogo online ({oflError}). El catálogo integrado sigue disponible.</p>
+              {/if}
+              <input class="map-input wide ls-search" placeholder="Buscar marca o modelo: sharpy, beam, wash, par…" bind:value={oflQuery} />
+              {#if oflLoading}
+                <div class="empty-state small">
+                  <div class="spinner"></div>
+                  <span>Descargando índice de fixtures…</span>
+                </div>
+              {:else}
+                <div class="ls-catalog-summary">
+                  {oflLoaded ? `${oflMatchCount} resultado(s) de ${oflEntries.length} fixtures` : 'Índice online no cargado'}
+                </div>
+                <div class="ls-catalog-list">
+                  {#each oflFiltered as entry (entry.path)}
+                    <div class="ls-catalog-item">
+                      <div>
+                        <strong>{entry.label}</strong>
+                        <small>{entry.path}</small>
+                      </div>
+                      <button class="pill" onclick={() => void importOfl(entry)} disabled={oflImporting !== null}>
+                        {oflImporting === entry.path ? 'Importando…' : 'Importar y añadir'}
+                      </button>
+                    </div>
+                  {/each}
+                  {#if oflFiltered.length === 0 && oflEntries.length > 0}
+                    <p class="hint">Sin resultados para «{oflQuery}».</p>
+                  {/if}
+                </div>
+              {/if}
+              <p class="hint">
+                Perfiles de Open Fixture Library (MIT). Se importan a tu catálogo local; no se copian perfiles de software comercial.
+              </p>
+            </div>
+          </div>
+        {:else if tab === 'creator'}
+          <div class="panel ls-panel ls-creator">
+            <div class="ls-section-head">
+              <div>
+                <strong>Creador de fixtures</strong>
+                <small>Definí los canales en orden DMX y guardá el perfil en tu catálogo</small>
+              </div>
+            </div>
+            <div class="ls-creator-head">
+              <label class="map-field">
+                <span>Fabricante</span>
+                <input class="map-input" bind:value={creator.manufacturer} placeholder="Genérico" />
+              </label>
+              <label class="map-field">
+                <span>Modelo</span>
+                <input class="map-input" bind:value={creator.name} placeholder="Mi Moving Head" />
+              </label>
+              <label class="map-field">
+                <span>Categoría</span>
+                <input class="map-input" bind:value={creator.category} />
+              </label>
+              <label class="map-field">
+                <span>Modo</span>
+                <input class="map-input" bind:value={creator.mode} />
+              </label>
+            </div>
+            <div class="ls-creator-channels">
+              {#each creator.channels as channel, index (index)}
+                <div class="ls-creator-channel">
+                  <span class="ls-channel-index">{index + 1}</span>
+                  <input class="map-input" bind:value={channel.name} />
+                  <select class="map-select" bind:value={channel.function}>
+                    {#each creatorFunctions as fn (fn.id)}
+                      <option value={fn.id}>{fn.label}</option>
+                    {/each}
+                  </select>
+                  <button
+                    class="mini-btn danger"
+                    onclick={() => removeCreatorChannel(index)}
+                    disabled={creator.channels.length <= 1}
+                  >×</button>
+                </div>
+              {/each}
+            </div>
+            <div class="actions-row">
+              <button class="pill" onclick={addCreatorChannel}>Añadir canal</button>
+              <button class="btn-primary small" onclick={() => void saveCreatorProfile()}>Guardar perfil</button>
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <footer class="resource-bar">
+        <span class="res-status">
+          <span class="dot" class:green={show.output_enabled && !show.blackout}></span>
+          {show.output_enabled ? (show.blackout ? 'Salida en negro' : 'Art-Net activo') : 'Salida Art-Net desactivada'}
+        </span>
+        <span class="res-spacer"></span>
+        {#each status as st (st.id)}
+          <span class="res-item" title={st.error ?? st.target}>
+            {st.name}: U{st.artnet_universe} · {st.sent} paq.
+          </span>
+        {/each}
+        <span class="chip purple">{show.fixtures.length} fixture(s)</span>
+      </footer>
+    {/if}
+  </div>
+
+  {#if toast}
+    <div class="toast">{toast}</div>
+  {/if}
+</div>

@@ -1,0 +1,1762 @@
+//! Motor LightShow: fixtures, universos DMX, pads de movimiento/efectos,
+//! capa temporal de mezcla y salida Art-Net multiuniverso.
+//!
+//! # Responsabilidad
+//!
+//! Mantener el documento de show de luces, convertir los pads activos en
+//! canales DMX de 512 por universo y enviarlos por Art-Net. La interfaz no
+//! calcula DMX: solo elige pads y edita el parcheo.
+
+use crate::{UNIVERSE_CHANNELS, UniverseSender};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Versión del esquema del documento LightShow.
+pub const SHOW_SCHEMA_VERSION: u32 = 1;
+
+const TAU: f32 = std::f32::consts::TAU;
+
+// ---------------------------------------------------------------------------
+// Perfiles de fixture
+// ---------------------------------------------------------------------------
+
+/// Función DMX de un canal dentro de un modo de fixture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelFunction {
+    /// Movimiento horizontal grueso.
+    Pan,
+    /// Movimiento horizontal fino.
+    PanFine,
+    /// Movimiento vertical grueso.
+    Tilt,
+    /// Movimiento vertical fino.
+    TiltFine,
+    /// Intensidad / dimmer.
+    Dimmer,
+    /// Obturador (0 cerrado, valor abierto o rango de strobe).
+    Shutter,
+    /// Canal de strobe independiente.
+    Strobe,
+    /// Rojo.
+    Red,
+    /// Verde.
+    Green,
+    /// Azul.
+    Blue,
+    /// Blanco.
+    White,
+    /// Ámbar.
+    Amber,
+    /// Ultravioleta.
+    Ultraviolet,
+    /// Rueda de color.
+    ColorWheel,
+    /// Rueda de gobos.
+    Gobo,
+    /// Prisma.
+    Prism,
+    /// Enfoque.
+    Focus,
+    /// Zoom.
+    Zoom,
+    /// Escarcha / frost.
+    Frost,
+    /// Velocidad de movimiento.
+    Speed,
+    /// Efecto / macro.
+    Effect,
+    /// Macro o preset.
+    Macro,
+    /// Canal no usado o mantenimiento.
+    #[default]
+    Other,
+}
+
+/// Descripción de un canal DMX dentro de un modo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChannelSpec {
+    /// Nombre visible del canal.
+    pub name: String,
+    /// Función que cumple en el motor.
+    pub function: ChannelFunction,
+    /// Valor que abre el obturador (si aplica).
+    #[serde(default)]
+    pub open_value: Option<u8>,
+    /// Rango DMX `[mín, máx]` que activa strobe (si aplica).
+    #[serde(default)]
+    pub strobe_range: Option<[u8; 2]>,
+}
+
+impl ChannelSpec {
+    /// Crea un canal simple sin rangos especiales.
+    #[must_use]
+    pub fn new(name: &str, function: ChannelFunction) -> Self {
+        Self {
+            name: name.to_owned(),
+            function,
+            open_value: None,
+            strobe_range: None,
+        }
+    }
+
+    fn shutter_open(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            function: ChannelFunction::Shutter,
+            open_value: Some(255),
+            strobe_range: None,
+        }
+    }
+}
+
+/// Modo de canales de un fixture (por ejemplo 10ch, 16ch).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FixtureMode {
+    /// Nombre visible del modo.
+    pub name: String,
+    /// Canales en orden de dirección DMX.
+    pub channels: Vec<ChannelSpec>,
+}
+
+/// Perfil de fixture: fabricante, modelo y modos de canales.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FixtureProfile {
+    /// Identificador estable (`builtin:beam16`, `ofl:...`, `user:...`).
+    pub id: String,
+    /// Fabricante visible.
+    pub manufacturer: String,
+    /// Nombre del modelo.
+    pub name: String,
+    /// Categoría principal.
+    pub category: String,
+    /// Modos de canales disponibles.
+    pub modes: Vec<FixtureMode>,
+    /// Origen del perfil (integrado, OFL, usuario).
+    #[serde(default)]
+    pub source: String,
+}
+
+impl FixtureProfile {
+    /// Perfil con un único modo.
+    #[must_use]
+    pub fn single_mode(
+        id: &str,
+        manufacturer: &str,
+        name: &str,
+        category: &str,
+        mode_name: &str,
+        channels: Vec<ChannelSpec>,
+        source: &str,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            manufacturer: manufacturer.to_owned(),
+            name: name.to_owned(),
+            category: category.to_owned(),
+            modes: vec![FixtureMode {
+                name: mode_name.to_owned(),
+                channels,
+            }],
+            source: source.to_owned(),
+        }
+    }
+
+    /// Canales de un modo, con caída al primer modo si el índice no existe.
+    #[must_use]
+    pub fn mode(&self, index: usize) -> Option<&FixtureMode> {
+        self.modes.get(index).or_else(|| self.modes.first())
+    }
+}
+
+/// Catálogo de perfiles integrados de uso genérico.
+#[must_use]
+pub fn builtin_profiles() -> Vec<FixtureProfile> {
+    use ChannelFunction::{
+        Blue, ColorWheel, Dimmer, Effect, Focus, Frost, Gobo, Green, Macro, Other, Pan, PanFine,
+        Prism, Red, Speed, Strobe, Tilt, TiltFine, White, Zoom,
+    };
+    let c = ChannelSpec::new;
+
+    vec![
+        FixtureProfile::single_mode(
+            "builtin:beam16",
+            "Genérico",
+            "Beam 16CH",
+            "Moving Head Beam",
+            "16 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad Pan/Tilt", Speed),
+                c("Dimmer", Dimmer),
+                ChannelSpec::shutter_open("Shutter"),
+                c("Strobe", Strobe),
+                c("Rueda de color", ColorWheel),
+                c("Gobo", Gobo),
+                c("Prisma", Prism),
+                c("Enfoque", Focus),
+                c("Frost", Frost),
+                c("Efecto", Effect),
+                c("Macro", Macro),
+                c("Reservado", Other),
+            ],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:wash_rgbw",
+            "Genérico",
+            "Wash RGBW 12CH",
+            "Moving Head Wash",
+            "12 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad Pan/Tilt", Speed),
+                c("Dimmer", Dimmer),
+                ChannelSpec::shutter_open("Shutter"),
+                c("Strobe", Strobe),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+            ],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:spot_rgbw",
+            "Genérico",
+            "Spot RGBW 16CH",
+            "Moving Head Spot",
+            "16 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad Pan/Tilt", Speed),
+                c("Dimmer", Dimmer),
+                ChannelSpec::shutter_open("Shutter"),
+                c("Strobe", Strobe),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Gobo", Gobo),
+                c("Enfoque", Focus),
+                c("Prisma", Prism),
+                c("Zoom", Zoom),
+            ],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:par_rgbw",
+            "Genérico",
+            "PAR LED RGBW 6CH",
+            "PAR LED",
+            "6 canales",
+            vec![
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+            ],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:par_rgb",
+            "Genérico",
+            "PAR LED RGB 4CH",
+            "PAR LED",
+            "4 canales",
+            vec![
+                c("Dimmer", Dimmer),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+            ],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:led_bar",
+            "Genérico",
+            "Barra LED RGBW 4CH",
+            "LED Bar",
+            "4 canales",
+            vec![
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+            ],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:strobe",
+            "Genérico",
+            "Strobe LED 2CH",
+            "Strobe",
+            "2 canales",
+            vec![c("Dimmer", Dimmer), c("Strobe", Strobe)],
+            "Integrado",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:dimmer",
+            "Genérico",
+            "Dimmer 1CH",
+            "Dimmer",
+            "1 canal",
+            vec![c("Dimmer", Dimmer)],
+            "Integrado",
+        ),
+    ]
+}
+
+fn title_case_slug(slug: &str) -> String {
+    slug.split('-')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!(
+                    "{}{}",
+                    first.to_uppercase(),
+                    chars.as_str().to_ascii_lowercase()
+                ),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn guess_function_from_name(name: &str) -> ChannelFunction {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("pan") && lower.contains("fine") {
+        return ChannelFunction::PanFine;
+    }
+    if lower.contains("tilt") && lower.contains("fine") {
+        return ChannelFunction::TiltFine;
+    }
+    if lower.contains("pan") && lower.contains("speed") {
+        return ChannelFunction::Speed;
+    }
+    if lower.contains("pan") {
+        return ChannelFunction::Pan;
+    }
+    if lower.contains("tilt") && lower.contains("speed") {
+        return ChannelFunction::Speed;
+    }
+    if lower.contains("tilt") {
+        return ChannelFunction::Tilt;
+    }
+    if lower.contains("dimmer") || lower.contains("intensity") || lower == "master" {
+        return ChannelFunction::Dimmer;
+    }
+    if lower.contains("strobe") || lower.contains("shutter") {
+        return ChannelFunction::Shutter;
+    }
+    if lower.contains("color") && lower.contains("wheel") {
+        return ChannelFunction::ColorWheel;
+    }
+    if lower.contains("gobo") {
+        return ChannelFunction::Gobo;
+    }
+    if lower.contains("prism") {
+        return ChannelFunction::Prism;
+    }
+    if lower.contains("focus") {
+        return ChannelFunction::Focus;
+    }
+    if lower.contains("zoom") {
+        return ChannelFunction::Zoom;
+    }
+    if lower.contains("frost") {
+        return ChannelFunction::Frost;
+    }
+    if lower.contains("red") {
+        return ChannelFunction::Red;
+    }
+    if lower.contains("green") {
+        return ChannelFunction::Green;
+    }
+    if lower.contains("blue") {
+        return ChannelFunction::Blue;
+    }
+    if lower.contains("white") {
+        return ChannelFunction::White;
+    }
+    if lower.contains("amber") {
+        return ChannelFunction::Amber;
+    }
+    if lower.contains("uv") || lower.contains("ultraviolet") {
+        return ChannelFunction::Ultraviolet;
+    }
+    if lower.contains("speed") || lower.contains("time") {
+        return ChannelFunction::Speed;
+    }
+    if lower.contains("effect") || lower.contains("macro") {
+        return ChannelFunction::Effect;
+    }
+    ChannelFunction::Other
+}
+
+fn dmx_range_mid(value: &serde_json::Value) -> Option<u8> {
+    let range = value.get("dmxRange")?.as_array()?;
+    let start = range.first()?.as_u64()? as u32;
+    let end = range.get(1)?.as_u64()? as u32;
+    Some(((start + end) / 2).min(255) as u8)
+}
+
+fn dmx_range_bounds(value: &serde_json::Value) -> Option<[u8; 2]> {
+    let range = value.get("dmxRange")?.as_array()?;
+    let start = range.first()?.as_u64()?.min(255) as u8;
+    let end = range.get(1)?.as_u64()?.min(255) as u8;
+    Some([start, end])
+}
+
+fn ofl_channel_function(
+    name: &str,
+    channel: &serde_json::Value,
+) -> (ChannelFunction, Option<u8>, Option<[u8; 2]>) {
+    let caps: Vec<&serde_json::Value> =
+        if let Some(list) = channel.get("capabilities").and_then(|v| v.as_array()) {
+            list.iter().collect()
+        } else if let Some(single) = channel.get("capability") {
+            vec![single]
+        } else {
+            Vec::new()
+        };
+    let primary_type = caps
+        .first()
+        .and_then(|cap| cap.get("type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    match primary_type {
+        "Intensity" => (ChannelFunction::Dimmer, None, None),
+        "ColorIntensity" => {
+            let color = caps
+                .first()
+                .and_then(|cap| cap.get("color"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let function = match color.as_str() {
+                "red" => ChannelFunction::Red,
+                "green" => ChannelFunction::Green,
+                "blue" => ChannelFunction::Blue,
+                "white" => ChannelFunction::White,
+                "amber" => ChannelFunction::Amber,
+                "uv" | "ultraviolet" => ChannelFunction::Ultraviolet,
+                _ => ChannelFunction::Other,
+            };
+            (function, None, None)
+        }
+        "Pan" => (ChannelFunction::Pan, None, None),
+        "Tilt" => (ChannelFunction::Tilt, None, None),
+        "ShutterStrobe" => {
+            let mut open = None;
+            let mut strobe = None;
+            for cap in &caps {
+                let effect = cap
+                    .get("shutterEffect")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if effect == "open" && open.is_none() {
+                    open = dmx_range_mid(cap);
+                }
+                if effect.contains("strobe") && strobe.is_none() {
+                    strobe = dmx_range_bounds(cap);
+                }
+            }
+            if strobe.is_none() {
+                for cap in &caps {
+                    if cap.get("type").and_then(|v| v.as_str()) == Some("ShutterStrobe") {
+                        let effect = cap
+                            .get("shutterEffect")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if effect.contains("strobe") {
+                            strobe = dmx_range_bounds(cap);
+                            break;
+                        }
+                    }
+                }
+            }
+            (ChannelFunction::Shutter, Some(open.unwrap_or(255)), strobe)
+        }
+        "WheelSlot" => {
+            let lower = name.to_ascii_lowercase();
+            let function = if lower.contains("gobo") {
+                ChannelFunction::Gobo
+            } else if lower.contains("color") {
+                ChannelFunction::ColorWheel
+            } else {
+                ChannelFunction::Other
+            };
+            (function, None, None)
+        }
+        "Prism" | "PrismRotation" => (ChannelFunction::Prism, None, None),
+        "Frost" => (ChannelFunction::Frost, None, None),
+        "Focus" => (ChannelFunction::Focus, None, None),
+        "Zoom" => (ChannelFunction::Zoom, None, None),
+        "EffectDuration" | "Effect" | "EffectSpeed" => (ChannelFunction::Effect, None, None),
+        "PanTiltSpeed" | "Speed" | "Time" => (ChannelFunction::Speed, None, None),
+        "ColorPreset" => (ChannelFunction::Macro, None, None),
+        "NoFunction" => (ChannelFunction::Other, None, None),
+        _ => (guess_function_from_name(name), None, None),
+    }
+}
+
+/// Convierte un fixture de Open Fixture Library (JSON) en un perfil propio.
+///
+/// `path` es la ruta dentro del repositorio de OFL, por ejemplo
+/// `clay-paky/sharpy.json`, y se usa para identificar fabricante y origen.
+pub fn profile_from_ofl(path: &str, json_text: &str) -> Result<FixtureProfile, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(json_text).map_err(|err| format!("OFL: JSON inválido: {err}"))?;
+    let name = root
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "OFL: el fixture no tiene nombre".to_owned())?;
+    let manufacturer_slug = path.split('/').next().unwrap_or("ofl");
+    let manufacturer = title_case_slug(manufacturer_slug);
+    let category = root
+        .get("categories")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Fixture".to_owned());
+
+    let mut channels: HashMap<String, ChannelSpec> = HashMap::new();
+    if let Some(available) = root.get("availableChannels").and_then(|v| v.as_object()) {
+        for (channel_name, channel_value) in available {
+            let (function, open_value, strobe_range) =
+                ofl_channel_function(channel_name, channel_value);
+            let spec = ChannelSpec {
+                name: channel_name.clone(),
+                function,
+                open_value,
+                strobe_range,
+            };
+            if let Some(aliases) = channel_value
+                .get("fineChannelAliases")
+                .and_then(|v| v.as_array())
+            {
+                let fine_function = match function {
+                    ChannelFunction::Pan => ChannelFunction::PanFine,
+                    ChannelFunction::Tilt => ChannelFunction::TiltFine,
+                    other => other,
+                };
+                for alias in aliases {
+                    if let Some(alias_name) = alias.as_str() {
+                        channels.insert(
+                            alias_name.to_owned(),
+                            ChannelSpec {
+                                name: alias_name.to_owned(),
+                                function: fine_function,
+                                open_value: None,
+                                strobe_range: None,
+                            },
+                        );
+                    }
+                }
+            }
+            channels.insert(channel_name.clone(), spec);
+        }
+    }
+
+    let mut modes = Vec::new();
+    if let Some(list) = root.get("modes").and_then(|v| v.as_array()) {
+        for (index, mode) in list.iter().enumerate() {
+            let mode_name = mode
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map_or_else(|| format!("Modo {}", index + 1), str::to_owned);
+            let mut mode_channels = Vec::new();
+            if let Some(channel_list) = mode.get("channels").and_then(|v| v.as_array()) {
+                for entry in channel_list {
+                    let Some(channel_name) = entry.as_str() else {
+                        continue;
+                    };
+                    if let Some(spec) = channels.get(channel_name) {
+                        mode_channels.push(spec.clone());
+                    } else {
+                        let function = guess_function_from_name(channel_name);
+                        mode_channels.push(ChannelSpec {
+                            name: channel_name.to_owned(),
+                            function,
+                            open_value: matches!(function, ChannelFunction::Shutter).then_some(255),
+                            strobe_range: None,
+                        });
+                    }
+                }
+            }
+            if !mode_channels.is_empty() {
+                modes.push(FixtureMode {
+                    name: mode_name,
+                    channels: mode_channels,
+                });
+            }
+        }
+    }
+    if modes.is_empty() {
+        return Err("OFL: el fixture no tiene modos con canales".to_owned());
+    }
+
+    let slug = path.trim_end_matches(".json").replace('/', ":");
+    Ok(FixtureProfile {
+        id: format!("ofl:{slug}"),
+        manufacturer,
+        name: name.to_owned(),
+        category,
+        modes,
+        source: format!("Open Fixture Library · {path}"),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Pads de la consola
+// ---------------------------------------------------------------------------
+
+/// Definición visible de un pad de la consola LightShow.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PadInfo {
+    /// Identificador que entiende el motor.
+    pub id: String,
+    /// Etiqueta visible.
+    pub label: String,
+    /// Grupo visual (`movimiento`, `color`, `efecto`).
+    pub group: String,
+    /// Color sugerido en formato CSS cuando aplica.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// Pads de movimiento disponibles.
+#[must_use]
+pub fn movement_pads() -> Vec<PadInfo> {
+    let entries = [
+        ("mov.center", "Centro"),
+        ("mov.left", "Izquierda"),
+        ("mov.right", "Derecha"),
+        ("mov.up", "Arriba"),
+        ("mov.down", "Abajo"),
+        ("mov.circle", "Círculo"),
+        ("mov.figure8", "Figura 8"),
+        ("mov.sweep", "Barrido"),
+        ("mov.tilt_wave", "Onda"),
+        ("mov.spiral", "Espiral"),
+        ("mov.bounce", "Rebote"),
+    ];
+    entries
+        .into_iter()
+        .map(|(id, label)| PadInfo {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            group: "movimiento".to_owned(),
+            color: None,
+        })
+        .collect()
+}
+
+const COLOR_PADS: [(&str, &str, u8, u8, u8, u8, u8); 8] = [
+    ("fx.white", "Blanco", 0, 0, 0, 255, 0),
+    ("fx.red", "Rojo", 255, 0, 0, 0, 32),
+    ("fx.orange", "Naranja", 255, 128, 0, 0, 64),
+    ("fx.yellow", "Amarillo", 255, 255, 0, 0, 96),
+    ("fx.green", "Verde", 0, 255, 0, 0, 128),
+    ("fx.cyan", "Cian", 0, 255, 255, 0, 160),
+    ("fx.blue", "Azul", 0, 0, 255, 0, 192),
+    ("fx.magenta", "Magenta", 255, 0, 255, 0, 224),
+];
+
+/// Pads de color y efecto disponibles.
+#[must_use]
+pub fn effect_pads() -> Vec<PadInfo> {
+    let mut pads = Vec::new();
+    for (id, label, r, g, b, w, _) in COLOR_PADS {
+        let hex = if w > 0 && r == 0 && g == 0 && b == 0 {
+            "#ffffff".to_owned()
+        } else {
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        pads.push(PadInfo {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            group: "color".to_owned(),
+            color: Some(hex),
+        });
+    }
+    for (id, label) in [
+        ("fx.strobe", "Strobe"),
+        ("fx.pulse", "Pulso"),
+        ("fx.rainbow", "Arcoíris"),
+        ("fx.chase", "Chase"),
+    ] {
+        pads.push(PadInfo {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            group: "efecto".to_owned(),
+            color: None,
+        });
+    }
+    pads
+}
+
+fn is_valid_movement_pad(id: &str) -> bool {
+    movement_pads().iter().any(|pad| pad.id == id)
+}
+
+fn is_valid_effect_pad(id: &str) -> bool {
+    effect_pads().iter().any(|pad| pad.id == id)
+}
+
+// ---------------------------------------------------------------------------
+// Documento de show
+// ---------------------------------------------------------------------------
+
+/// Universo DMX configurado en LightShow.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UniverseConfig {
+    /// Identificador interno.
+    pub id: String,
+    /// Nombre visible.
+    pub name: String,
+    /// Número de universo Art-Net (0..32767).
+    pub artnet_universe: u16,
+    /// Destino IP o IP:puerto.
+    pub target: String,
+    /// Enviar este universo por Art-Net.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn default_movement_pad() -> String {
+    "mov.center".to_owned()
+}
+
+fn default_effect_pad() -> String {
+    "fx.white".to_owned()
+}
+
+/// Fixture parcheado en un universo y dirección DMX.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PatchedFixture {
+    /// Identificador interno.
+    pub id: String,
+    /// Nombre visible en la consola.
+    pub name: String,
+    /// Perfil de fixture utilizado.
+    pub profile_id: String,
+    /// Índice del modo dentro del perfil.
+    #[serde(default)]
+    pub mode_index: usize,
+    /// Universo al que pertenece.
+    pub universe_id: String,
+    /// Dirección DMX inicial (1..512).
+    pub address: u16,
+    /// Grupo visible para selección rápida.
+    #[serde(default)]
+    pub group: String,
+    /// Pad de movimiento activo para este fixture.
+    #[serde(default = "default_movement_pad")]
+    pub movement: String,
+    /// Pad de efecto/color base activo para este fixture.
+    #[serde(default = "default_effect_pad")]
+    pub effect: String,
+    /// Invertir pan.
+    #[serde(default)]
+    pub invert_pan: bool,
+    /// Invertir tilt.
+    #[serde(default)]
+    pub invert_tilt: bool,
+    /// Nivel propio del fixture 0..1.
+    #[serde(default = "one")]
+    pub level: f32,
+}
+
+/// Documento completo de un show de luces LightShow.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LightShow {
+    /// Versión del esquema.
+    #[serde(default = "default_schema")]
+    pub schema_version: u32,
+    /// Nombre del show.
+    #[serde(default = "default_show_name")]
+    pub name: String,
+    /// Universos configurados.
+    #[serde(default = "default_universes")]
+    pub universes: Vec<UniverseConfig>,
+    /// Fixtures parcheados.
+    #[serde(default)]
+    pub fixtures: Vec<PatchedFixture>,
+    /// Perfiles creados por el usuario o importados de OFL.
+    #[serde(default)]
+    pub custom_profiles: Vec<FixtureProfile>,
+    /// Ids de fixtures seleccionados en la consola.
+    #[serde(default)]
+    pub selected_fixture_ids: Vec<String>,
+    /// Modo "Mezclar efectos": los pads de efecto se comportan como override temporal.
+    #[serde(default)]
+    pub mix_mode: bool,
+    /// Pad de efecto/color temporal superpuesto (no debería persistir tras reiniciar).
+    #[serde(default)]
+    pub override_effect: Option<String>,
+    /// Fixtures alcanzados por la capa temporal.
+    #[serde(default)]
+    pub override_targets: Vec<String>,
+    /// Máster general 0..1.
+    #[serde(default = "one")]
+    pub master: f32,
+    /// BPM para efectos sincronizados.
+    #[serde(default = "default_bpm")]
+    pub bpm: f32,
+    /// Amplitud de movimientos 0..1.5.
+    #[serde(default = "one")]
+    pub movement_size: f32,
+    /// Velocidad de movimientos (multiplicador).
+    #[serde(default = "one")]
+    pub movement_speed: f32,
+    /// Velocidad de efectos (multiplicador).
+    #[serde(default = "one")]
+    pub effect_speed: f32,
+    /// Habilitar salida Art-Net.
+    #[serde(default)]
+    pub output_enabled: bool,
+    /// Apagón general (emite ceros).
+    #[serde(default)]
+    pub blackout: bool,
+}
+
+fn default_schema() -> u32 {
+    SHOW_SCHEMA_VERSION
+}
+
+fn default_show_name() -> String {
+    "LightShow".to_owned()
+}
+
+fn default_bpm() -> f32 {
+    120.0
+}
+
+fn default_universes() -> Vec<UniverseConfig> {
+    vec![UniverseConfig {
+        id: "u1".to_owned(),
+        name: "Universo 1".to_owned(),
+        artnet_universe: 0,
+        target: "127.0.0.1".to_owned(),
+        enabled: true,
+    }]
+}
+
+impl Default for LightShow {
+    fn default() -> Self {
+        Self {
+            schema_version: SHOW_SCHEMA_VERSION,
+            name: default_show_name(),
+            universes: default_universes(),
+            fixtures: Vec::new(),
+            custom_profiles: Vec::new(),
+            selected_fixture_ids: Vec::new(),
+            mix_mode: false,
+            override_effect: None,
+            override_targets: Vec::new(),
+            master: 1.0,
+            bpm: default_bpm(),
+            movement_size: 1.0,
+            movement_speed: 1.0,
+            effect_speed: 1.0,
+            output_enabled: false,
+            blackout: false,
+        }
+    }
+}
+
+impl LightShow {
+    /// Limpia el estado temporal de mezcla (al cargar un show guardado).
+    pub fn clear_runtime(&mut self) {
+        self.override_effect = None;
+        self.override_targets.clear();
+    }
+
+    fn profile_for<'a>(
+        &'a self,
+        builtins: &'a [FixtureProfile],
+        id: &str,
+    ) -> Option<&'a FixtureProfile> {
+        self.custom_profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .or_else(|| builtins.iter().find(|profile| profile.id == id))
+    }
+
+    /// Valida universos, referencias de perfil y direcciones DMX.
+    pub fn validate(&self, builtins: &[FixtureProfile]) -> Result<(), String> {
+        if self.universes.is_empty() {
+            return Err("Debe existir al menos un universo DMX".to_owned());
+        }
+        let mut universe_ids = HashSet::new();
+        for universe in &self.universes {
+            if universe.id.trim().is_empty() {
+                return Err("Hay un universo sin identificador".to_owned());
+            }
+            if !universe_ids.insert(universe.id.as_str()) {
+                return Err(format!("Universo duplicado: {}", universe.name));
+            }
+            if universe.artnet_universe > 0x7FFF {
+                return Err(format!(
+                    "El universo Art-Net de «{}» debe estar entre 0 y 32767",
+                    universe.name
+                ));
+            }
+            let target = universe.target.trim();
+            if target.is_empty() {
+                return Err(format!(
+                    "El universo «{}» no tiene dirección de destino",
+                    universe.name
+                ));
+            }
+        }
+        let mut fixture_ids = HashSet::new();
+        for fixture in &self.fixtures {
+            if fixture.id.trim().is_empty() || !fixture_ids.insert(fixture.id.as_str()) {
+                return Err(format!("Fixture duplicado o sin id: {}", fixture.name));
+            }
+            if !universe_ids.contains(fixture.universe_id.as_str()) {
+                return Err(format!(
+                    "El fixture «{}» apunta a un universo inexistente",
+                    fixture.name
+                ));
+            }
+            let profile = self
+                .profile_for(builtins, &fixture.profile_id)
+                .ok_or_else(|| format!("Perfil no encontrado para «{}»", fixture.name))?;
+            let mode = profile
+                .mode(fixture.mode_index)
+                .ok_or_else(|| format!("El perfil de «{}» no tiene modos", fixture.name))?;
+            if mode.channels.is_empty() {
+                return Err(format!("El modo de «{}» no tiene canales", fixture.name));
+            }
+            let channels = mode.channels.len();
+            let end = usize::from(fixture.address) + channels - 1;
+            if fixture.address == 0 || end > UNIVERSE_CHANNELS {
+                return Err(format!(
+                    "El fixture «{}» ocupa los canales {}-{}, fuera del universo de 512",
+                    fixture.name, fixture.address, end
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Estado de salida de un universo para mostrar en la consola.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UniverseStatus {
+    /// Id del universo.
+    pub id: String,
+    /// Nombre visible.
+    pub name: String,
+    /// Universo Art-Net.
+    pub artnet_universe: u16,
+    /// Destino configurado.
+    pub target: String,
+    /// Habilitado.
+    pub enabled: bool,
+    /// Paquetes Art-Net enviados.
+    pub sent: u64,
+    /// Último error de envío.
+    pub error: Option<String>,
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let h = h.rem_euclid(1.0);
+    let i = (h * 6.0).floor();
+    let f = h * 6.0 - i;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - f * s);
+    let t = v * (1.0 - (1.0 - f) * s);
+    let (r, g, b) = match i as i32 % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    (
+        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+fn color_pad_value(id: &str) -> Option<(u8, u8, u8, u8, u8)> {
+    COLOR_PADS
+        .iter()
+        .find(|(pad_id, ..)| *pad_id == id)
+        .map(|&(_, _, r, g, b, w, wheel)| (r, g, b, w, wheel))
+}
+
+#[derive(Clone, Copy)]
+struct Look {
+    r: u8,
+    g: u8,
+    b: u8,
+    w: u8,
+    wheel: u8,
+    dimmer: f32,
+    strobe: f32,
+}
+
+fn base_effect(id: &str, t: f32, speed: f32, bpm: f32, phase: f32) -> Look {
+    if let Some((r, g, b, w, wheel)) = color_pad_value(id) {
+        return Look {
+            r,
+            g,
+            b,
+            w,
+            wheel,
+            dimmer: 1.0,
+            strobe: 0.0,
+        };
+    }
+    match id {
+        "fx.rainbow" => {
+            let hue = (t * speed * 0.14 + phase * 0.05).rem_euclid(1.0);
+            let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
+            Look {
+                r,
+                g,
+                b,
+                w: 0,
+                wheel: (hue * 224.0).round().clamp(0.0, 255.0) as u8,
+                dimmer: 1.0,
+                strobe: 0.0,
+            }
+        }
+        "fx.chase" => {
+            let index = ((t * speed * 2.2 + phase).floor() as i64).rem_euclid(7) + 1;
+            let (_, _, r, g, b, w, wheel) = COLOR_PADS[index as usize % COLOR_PADS.len()];
+            Look {
+                r,
+                g,
+                b,
+                w,
+                wheel,
+                dimmer: 1.0,
+                strobe: 0.0,
+            }
+        }
+        "fx.pulse" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed).rem_euclid(1.0);
+            let pulse = 0.12 + 0.88 * (0.5 + 0.5 * (beat * TAU).sin());
+            Look {
+                r: 0,
+                g: 0,
+                b: 0,
+                w: 255,
+                wheel: 0,
+                dimmer: pulse,
+                strobe: 0.0,
+            }
+        }
+        "fx.strobe" => Look {
+            r: 0,
+            g: 0,
+            b: 0,
+            w: 255,
+            wheel: 0,
+            dimmer: 1.0,
+            strobe: 1.0,
+        },
+        _ => Look {
+            r: 0,
+            g: 0,
+            b: 0,
+            w: 255,
+            wheel: 0,
+            dimmer: 1.0,
+            strobe: 0.0,
+        },
+    }
+}
+
+fn apply_override(
+    mut base: Look,
+    override_id: &str,
+    t: f32,
+    speed: f32,
+    bpm: f32,
+    phase: f32,
+) -> Look {
+    if let Some((r, g, b, w, wheel)) = color_pad_value(override_id) {
+        base.r = r;
+        base.g = g;
+        base.b = b;
+        base.w = w;
+        base.wheel = wheel;
+        return base;
+    }
+    match override_id {
+        "fx.strobe" => {
+            base.dimmer = base.dimmer.max(0.85);
+            base.strobe = 1.0;
+        }
+        "fx.pulse" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed).rem_euclid(1.0);
+            base.dimmer = 0.12 + 0.88 * (0.5 + 0.5 * (beat * TAU).sin());
+        }
+        "fx.rainbow" => {
+            let hue = (t * speed * 0.14 + phase * 0.05).rem_euclid(1.0);
+            let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
+            base.r = r;
+            base.g = g;
+            base.b = b;
+            base.w = 0;
+            base.wheel = (hue * 224.0).round().clamp(0.0, 255.0) as u8;
+        }
+        "fx.chase" => {
+            let index = ((t * speed * 2.2 + phase).floor() as i64).rem_euclid(7) + 1;
+            let (_, _, r, g, b, w, wheel) = COLOR_PADS[index as usize % COLOR_PADS.len()];
+            base.r = r;
+            base.g = g;
+            base.b = b;
+            base.w = w;
+            base.wheel = wheel;
+        }
+        _ => {
+            base = base_effect(override_id, t, speed, bpm, phase);
+        }
+    }
+    base
+}
+
+fn triangle(phase: f32) -> f32 {
+    let x = phase.rem_euclid(1.0);
+    if x < 0.5 { x * 2.0 } else { 2.0 - x * 2.0 }
+}
+
+fn movement_pose(id: &str, t: f32, speed: f32, size: f32, phase: f32) -> (f32, f32) {
+    let speed = speed.clamp(0.05, 6.0);
+    let amp = (size.clamp(0.0, 1.5) * 0.42).min(0.48);
+    let theta = TAU * speed * 0.28 * t + phase * TAU;
+    let (pan, tilt) = match id {
+        "mov.center" => (0.5, 0.5),
+        "mov.left" => (0.15, 0.5),
+        "mov.right" => (0.85, 0.5),
+        "mov.up" => (0.5, 0.15),
+        "mov.down" => (0.5, 0.85),
+        "mov.circle" => (0.5 + amp * theta.cos(), 0.5 + amp * theta.sin()),
+        "mov.figure8" => (
+            0.5 + amp * theta.sin(),
+            0.5 + amp * (2.0 * theta).sin() * 0.72,
+        ),
+        "mov.sweep" => (0.5 + amp * theta.sin(), 0.5),
+        "mov.tilt_wave" => (0.5, 0.5 + amp * theta.sin()),
+        "mov.spiral" => {
+            let radius = amp * (0.32 + 0.68 * (0.5 + 0.5 * (theta * 0.5).sin()));
+            (0.5 + radius * theta.cos(), 0.5 + radius * theta.sin())
+        }
+        "mov.bounce" => (0.5, 0.5 + amp * (triangle(theta / TAU) * 2.0 - 1.0)),
+        _ => (0.5, 0.5),
+    };
+    (pan.clamp(0.01, 0.99), tilt.clamp(0.01, 0.99))
+}
+
+fn scale_between(value: f32, low: u8, high: u8) -> u8 {
+    let t = value.clamp(0.0, 1.0);
+    let low = f32::from(low);
+    let high = f32::from(high);
+    (low + (high - low) * t).round().clamp(0.0, 255.0) as u8
+}
+
+fn apply_fixture(
+    buffer: &mut [u8; UNIVERSE_CHANNELS],
+    fixture: &PatchedFixture,
+    profile: &FixtureProfile,
+    show: &LightShow,
+    t: f32,
+    fixture_index: usize,
+) {
+    let Some(mode) = profile.mode(fixture.mode_index) else {
+        return;
+    };
+    let start = usize::from(fixture.address).saturating_sub(1);
+    if fixture.address == 0 || start >= UNIVERSE_CHANNELS {
+        return;
+    }
+    let (mut pan, mut tilt) = movement_pose(
+        &fixture.movement,
+        t,
+        show.movement_speed,
+        show.movement_size,
+        fixture_index as f32 * 0.12,
+    );
+    if fixture.invert_pan {
+        pan = 1.0 - pan;
+    }
+    if fixture.invert_tilt {
+        tilt = 1.0 - tilt;
+    }
+    let phase = fixture_index as f32 * 0.17;
+    let mut look = base_effect(&fixture.effect, t, show.effect_speed, show.bpm, phase);
+    if let Some(override_id) = &show.override_effect
+        && (show.override_targets.is_empty()
+            || show.override_targets.iter().any(|id| id == &fixture.id))
+    {
+        look = apply_override(look, override_id, t, show.effect_speed, show.bpm, phase);
+    }
+
+    let master = if show.blackout {
+        0.0
+    } else {
+        show.master.clamp(0.0, 1.0) * fixture.level.clamp(0.0, 1.0)
+    };
+    let has_dimmer = mode
+        .channels
+        .iter()
+        .any(|channel| channel.function == ChannelFunction::Dimmer);
+    let has_white = mode
+        .channels
+        .iter()
+        .any(|channel| channel.function == ChannelFunction::White);
+    let has_pan_fine = mode
+        .channels
+        .iter()
+        .any(|channel| channel.function == ChannelFunction::PanFine);
+    let has_tilt_fine = mode
+        .channels
+        .iter()
+        .any(|channel| channel.function == ChannelFunction::TiltFine);
+
+    let (mut r, mut g, mut b, mut w) = (look.r, look.g, look.b, look.w);
+    if !has_white {
+        if w > 0 && r == 0 && g == 0 && b == 0 {
+            r = w;
+            g = w;
+            b = w;
+        }
+        w = 0;
+    }
+    let color_scale = if has_dimmer {
+        1.0
+    } else {
+        master * look.dimmer
+    };
+    let scale_color =
+        |value: u8| -> u8 { (f32::from(value) * color_scale).round().clamp(0.0, 255.0) as u8 };
+    let dimmer_value = (look.dimmer * master * 255.0).round().clamp(0.0, 255.0) as u8;
+
+    for (offset, channel) in mode.channels.iter().enumerate() {
+        let index = start + offset;
+        if index >= UNIVERSE_CHANNELS {
+            break;
+        }
+        let value = match channel.function {
+            ChannelFunction::Pan => {
+                let raw = (pan.clamp(0.0, 1.0) * 65535.0).round() as u32;
+                if has_pan_fine {
+                    (raw >> 8) as u8
+                } else {
+                    (pan.clamp(0.0, 1.0) * 255.0).round() as u8
+                }
+            }
+            ChannelFunction::PanFine => {
+                let raw = (pan.clamp(0.0, 1.0) * 65535.0).round() as u32;
+                (raw & 0xFF) as u8
+            }
+            ChannelFunction::Tilt => {
+                let raw = (tilt.clamp(0.0, 1.0) * 65535.0).round() as u32;
+                if has_tilt_fine {
+                    (raw >> 8) as u8
+                } else {
+                    (tilt.clamp(0.0, 1.0) * 255.0).round() as u8
+                }
+            }
+            ChannelFunction::TiltFine => {
+                let raw = (tilt.clamp(0.0, 1.0) * 65535.0).round() as u32;
+                (raw & 0xFF) as u8
+            }
+            ChannelFunction::Dimmer => dimmer_value,
+            ChannelFunction::Shutter => {
+                if look.strobe > 0.01 {
+                    if let Some([low, high]) = channel.strobe_range {
+                        scale_between(look.strobe, low, high)
+                    } else {
+                        channel.open_value.unwrap_or(255)
+                    }
+                } else {
+                    channel.open_value.unwrap_or(255)
+                }
+            }
+            ChannelFunction::Strobe => {
+                if look.strobe > 0.01 {
+                    let [low, high] = channel.strobe_range.unwrap_or([1, 255]);
+                    scale_between(look.strobe, low, high)
+                } else {
+                    0
+                }
+            }
+            ChannelFunction::Red => scale_color(r),
+            ChannelFunction::Green => scale_color(g),
+            ChannelFunction::Blue => scale_color(b),
+            ChannelFunction::White => scale_color(w),
+            ChannelFunction::Amber | ChannelFunction::Ultraviolet => 0,
+            ChannelFunction::ColorWheel => look.wheel,
+            ChannelFunction::Gobo | ChannelFunction::Prism | ChannelFunction::Frost => 0,
+            ChannelFunction::Focus | ChannelFunction::Zoom => 128,
+            ChannelFunction::Speed => 0,
+            ChannelFunction::Effect | ChannelFunction::Macro | ChannelFunction::Other => 0,
+        };
+        buffer[index] = value;
+    }
+}
+
+/// Controlador en tiempo real de un show LightShow.
+pub struct LightShowController {
+    show: LightShow,
+    builtins: Vec<FixtureProfile>,
+    senders: HashMap<String, UniverseSender>,
+    path: Option<PathBuf>,
+    started: Instant,
+    last_output: Instant,
+    last_save: Instant,
+    dirty: bool,
+    was_enabled: bool,
+}
+
+impl LightShowController {
+    /// Crea un controlador con un show y una ruta opcional de autosave.
+    #[must_use]
+    pub fn new(show: LightShow, path: Option<PathBuf>) -> Self {
+        let mut show = show;
+        show.clear_runtime();
+        Self {
+            show,
+            builtins: builtin_profiles(),
+            senders: HashMap::new(),
+            path,
+            started: Instant::now(),
+            last_output: Instant::now() - Duration::from_secs(1),
+            last_save: Instant::now() - Duration::from_secs(1),
+            dirty: false,
+            was_enabled: false,
+        }
+    }
+
+    /// Carga el show desde disco o devuelve el show por defecto.
+    #[must_use]
+    pub fn load_or_default(path: PathBuf) -> Self {
+        let show = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<LightShow>(&text).ok())
+            .map_or_else(LightShow::default, |mut show| {
+                show.clear_runtime();
+                show
+            });
+        Self::new(show, Some(path))
+    }
+
+    /// Referencia al show actual.
+    #[must_use]
+    pub fn show(&self) -> &LightShow {
+        &self.show
+    }
+
+    /// Catálogo completo: perfiles integrados + perfiles personalizados/OFL.
+    #[must_use]
+    pub fn profiles(&self) -> Vec<FixtureProfile> {
+        let mut list = self.builtins.clone();
+        for profile in &self.show.custom_profiles {
+            if let Some(existing) = list.iter_mut().find(|item| item.id == profile.id) {
+                *existing = profile.clone();
+            } else {
+                list.push(profile.clone());
+            }
+        }
+        list
+    }
+
+    /// Reemplaza la configuración del show (universos, parcheo, perfiles, controles).
+    pub fn replace_show(&mut self, mut show: LightShow) -> Result<(), String> {
+        show.clear_runtime();
+        show.schema_version = SHOW_SCHEMA_VERSION;
+        let builtins = &self.builtins;
+        show.validate(builtins)?;
+        let old_override = self.show.override_effect.clone();
+        let old_targets = self.show.override_targets.clone();
+        self.show = show;
+        self.show.override_effect = old_override;
+        self.show.override_targets = old_targets;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Aplica un pad de movimiento o efecto a los fixtures seleccionados (o a todos).
+    pub fn apply_pad(&mut self, kind: &str, pad_id: &str) -> Result<(), String> {
+        match kind {
+            "movement" => {
+                if !is_valid_movement_pad(pad_id) {
+                    return Err(format!("Pad de movimiento desconocido: {pad_id}"));
+                }
+            }
+            "effect" => {
+                if !is_valid_effect_pad(pad_id) {
+                    return Err(format!("Pad de efecto desconocido: {pad_id}"));
+                }
+            }
+            other => return Err(format!("Tipo de pad desconocido: {other}")),
+        }
+        let selected: HashSet<String> = self.show.selected_fixture_ids.iter().cloned().collect();
+        let target_all = selected.is_empty();
+        for fixture in &mut self.show.fixtures {
+            if !target_all && !selected.contains(&fixture.id) {
+                continue;
+            }
+            if kind == "movement" {
+                fixture.movement = pad_id.to_owned();
+            } else {
+                fixture.effect = pad_id.to_owned();
+            }
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Activa o libera la capa temporal de efecto/color.
+    pub fn set_override(&mut self, pad: Option<String>) -> Result<(), String> {
+        match pad {
+            Some(pad_id) => {
+                if !is_valid_effect_pad(&pad_id) {
+                    return Err(format!("Pad de efecto desconocido: {pad_id}"));
+                }
+                let targets = if self.show.selected_fixture_ids.is_empty() {
+                    self.show
+                        .fixtures
+                        .iter()
+                        .map(|fixture| fixture.id.clone())
+                        .collect()
+                } else {
+                    self.show.selected_fixture_ids.clone()
+                };
+                self.show.override_effect = Some(pad_id);
+                self.show.override_targets = targets;
+            }
+            None => {
+                self.show.override_effect = None;
+                self.show.override_targets.clear();
+            }
+        }
+        Ok(())
+    }
+
+    /// Actualiza controles globales de la consola.
+    pub fn set_controls(
+        &mut self,
+        master: f32,
+        blackout: bool,
+        output_enabled: bool,
+        bpm: f32,
+        movement_size: f32,
+        movement_speed: f32,
+        effect_speed: f32,
+    ) {
+        self.show.master = master.clamp(0.0, 1.0);
+        self.show.blackout = blackout;
+        self.show.output_enabled = output_enabled;
+        self.show.bpm = bpm.clamp(40.0, 240.0);
+        self.show.movement_size = movement_size.clamp(0.0, 1.5);
+        self.show.movement_speed = movement_speed.clamp(0.1, 4.0);
+        self.show.effect_speed = effect_speed.clamp(0.1, 4.0);
+        self.dirty = true;
+    }
+
+    /// Importa un perfil de Open Fixture Library y lo guarda en el show.
+    pub fn import_ofl(&mut self, path: &str, json_text: &str) -> Result<FixtureProfile, String> {
+        let profile = profile_from_ofl(path, json_text)?;
+        self.add_profile(profile.clone())?;
+        Ok(profile)
+    }
+
+    /// Añade o reemplaza un perfil personalizado.
+    pub fn add_profile(&mut self, profile: FixtureProfile) -> Result<(), String> {
+        if profile.id.trim().is_empty() || profile.name.trim().is_empty() {
+            return Err("El perfil necesita id y nombre".to_owned());
+        }
+        if profile.modes.is_empty() || profile.modes.iter().all(|mode| mode.channels.is_empty()) {
+            return Err("El perfil necesita al menos un canal".to_owned());
+        }
+        if let Some(existing) = self
+            .show
+            .custom_profiles
+            .iter_mut()
+            .find(|item| item.id == profile.id)
+        {
+            *existing = profile;
+        } else {
+            self.show.custom_profiles.push(profile);
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Estado de los universos para la interfaz.
+    #[must_use]
+    pub fn universe_status(&self) -> Vec<UniverseStatus> {
+        self.show
+            .universes
+            .iter()
+            .map(|universe| {
+                let sender = self.senders.get(&universe.id);
+                UniverseStatus {
+                    id: universe.id.clone(),
+                    name: universe.name.clone(),
+                    artnet_universe: universe.artnet_universe,
+                    target: universe.target.clone(),
+                    enabled: universe.enabled,
+                    sent: sender.map_or(0, UniverseSender::sent),
+                    error: sender.and_then(|s| s.error().map(str::to_owned)),
+                }
+            })
+            .collect()
+    }
+
+    /// Calcula los 512 canales de cada universo en el instante actual.
+    #[must_use]
+    pub fn compute_universes(&self, now: Instant) -> Vec<[u8; UNIVERSE_CHANNELS]> {
+        let t = now.duration_since(self.started).as_secs_f32();
+        let mut buffers: Vec<[u8; UNIVERSE_CHANNELS]> = self
+            .show
+            .universes
+            .iter()
+            .map(|_| [0u8; UNIVERSE_CHANNELS])
+            .collect();
+        for (fixture_index, fixture) in self.show.fixtures.iter().enumerate() {
+            let Some(universe_index) = self
+                .show
+                .universes
+                .iter()
+                .position(|universe| universe.id == fixture.universe_id)
+            else {
+                continue;
+            };
+            let Some(profile) = self.show.profile_for(&self.builtins, &fixture.profile_id) else {
+                continue;
+            };
+            apply_fixture(
+                &mut buffers[universe_index],
+                fixture,
+                profile,
+                &self.show,
+                t,
+                fixture_index,
+            );
+        }
+        buffers
+    }
+
+    /// Avanza animaciones y envía Art-Net a unos 30-35 fps.
+    pub fn tick(&mut self, now: Instant) {
+        if !self.show.output_enabled {
+            if self.was_enabled {
+                let zero = [0u8; UNIVERSE_CHANNELS];
+                for universe in &self.show.universes {
+                    if let Some(sender) = self.senders.get_mut(&universe.id) {
+                        let _ = sender.update(&zero);
+                    }
+                }
+                self.was_enabled = false;
+            }
+            return;
+        }
+        if now.duration_since(self.last_output) < Duration::from_millis(28) {
+            return;
+        }
+        self.last_output = now;
+        self.was_enabled = true;
+        let buffers = self.compute_universes(now);
+        for (index, universe) in self.show.universes.iter().enumerate() {
+            if !universe.enabled {
+                continue;
+            }
+            let sender = self.senders.entry(universe.id.clone()).or_default();
+            if let Err(err) = sender.configure(&universe.target, universe.artnet_universe) {
+                log::warn!("{err}");
+                continue;
+            }
+            sender.update(&buffers[index]);
+        }
+    }
+
+    /// Guarda el show en disco si hay cambios (con throttle salvo `force`).
+    pub fn save_if_dirty(&mut self, force: bool) -> Result<(), String> {
+        if !self.dirty {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_save) < Duration::from_millis(800) {
+            return Ok(());
+        }
+        let Some(path) = &self.path else {
+            self.dirty = false;
+            return Ok(());
+        };
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        let mut to_save = self.show.clone();
+        to_save.schema_version = SHOW_SCHEMA_VERSION;
+        to_save.clear_runtime();
+        let json = serde_json::to_string_pretty(&to_save).map_err(|err| err.to_string())?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json).map_err(|err| err.to_string())?;
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
+        std::fs::rename(&tmp, path).map_err(|err| err.to_string())?;
+        self.last_save = now;
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Ruta de autosave usada por el controlador.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_profiles_have_valid_channels() {
+        let profiles = builtin_profiles();
+        assert!(profiles.len() >= 6);
+        for profile in &profiles {
+            assert!(!profile.modes.is_empty(), "{} sin modos", profile.id);
+            for mode in &profile.modes {
+                assert!(!mode.channels.is_empty(), "{} modo vacío", profile.id);
+            }
+        }
+    }
+
+    #[test]
+    fn parses_ofl_sharpy_modes() {
+        let json = r#"{
+            "name": "Sharpy",
+            "categories": ["Moving Head", "Color Changer"],
+            "availableChannels": {
+                "Pan": { "capability": { "type": "Pan" }, "fineChannelAliases": ["Pan fine"] },
+                "Tilt": { "capability": { "type": "Tilt" }, "fineChannelAliases": ["Tilt fine"] },
+                "Dimmer": { "capability": { "type": "Intensity" } },
+                "Shutter / Strobe": { "capabilities": [
+                    { "dmxRange": [0, 7], "type": "ShutterStrobe", "shutterEffect": "Closed" },
+                    { "dmxRange": [8, 15], "type": "ShutterStrobe", "shutterEffect": "Open" },
+                    { "dmxRange": [16, 131], "type": "ShutterStrobe", "shutterEffect": "Strobe" }
+                ] }
+            },
+            "modes": [
+                { "name": "Standard", "channels": ["Pan", "Pan fine", "Tilt", "Tilt fine", "Dimmer", "Shutter / Strobe"] }
+            ]
+        }"#;
+        let profile = profile_from_ofl("clay-paky/sharpy.json", json).expect("perfil OFL");
+        assert_eq!(profile.manufacturer, "Clay Paky");
+        assert_eq!(profile.name, "Sharpy");
+        let mode = &profile.modes[0];
+        assert_eq!(mode.channels.len(), 6);
+        assert_eq!(mode.channels[1].function, ChannelFunction::PanFine);
+        assert_eq!(mode.channels[5].function, ChannelFunction::Shutter);
+        assert_eq!(mode.channels[5].open_value, Some(11));
+        assert_eq!(mode.channels[5].strobe_range, Some([16, 131]));
+    }
+
+    #[test]
+    fn engine_renders_movement_and_override_layer() {
+        let mut show = LightShow::default();
+        let profile = builtin_profiles()
+            .into_iter()
+            .find(|p| p.id == "builtin:par_rgbw")
+            .expect("par");
+        show.custom_profiles.push(profile);
+        show.fixtures.push(PatchedFixture {
+            id: "f1".to_owned(),
+            name: "PAR 1".to_owned(),
+            profile_id: "builtin:par_rgbw".to_owned(),
+            mode_index: 0,
+            universe_id: "u1".to_owned(),
+            address: 1,
+            group: "Frente".to_owned(),
+            movement: "mov.center".to_owned(),
+            effect: "fx.red".to_owned(),
+            invert_pan: false,
+            invert_tilt: false,
+            level: 1.0,
+        });
+        show.selected_fixture_ids = vec!["f1".to_owned()];
+        let mut controller = LightShowController::new(show, None);
+        controller
+            .set_override(Some("fx.strobe".to_owned()))
+            .expect("override");
+        let now = Instant::now() + Duration::from_millis(100);
+        let frames = controller.compute_universes(now);
+        // PAR RGBW 6CH: Dimmer, Strobe, R, G, B, W. Rojo base + strobe override.
+        assert!(frames[0][0] > 0, "dimmer activo");
+        assert!(frames[0][1] > 0, "strobe superpuesto");
+        assert!(frames[0][2] > 0, "rojo base conservado");
+        controller.set_override(None).expect("release");
+        let base = controller.compute_universes(now);
+        assert_eq!(base[0][1], 0, "sin strobe al soltar");
+        assert!(base[0][2] > 0, "vuelve el rojo base");
+    }
+
+    #[test]
+    fn rejects_fixture_outside_universe() {
+        let mut show = LightShow::default();
+        show.fixtures.push(PatchedFixture {
+            id: "f1".to_owned(),
+            name: "Beam".to_owned(),
+            profile_id: "builtin:beam16".to_owned(),
+            mode_index: 0,
+            universe_id: "u1".to_owned(),
+            address: 510,
+            group: String::new(),
+            movement: "mov.center".to_owned(),
+            effect: "fx.white".to_owned(),
+            invert_pan: false,
+            invert_tilt: false,
+            level: 1.0,
+        });
+        let builtins = builtin_profiles();
+        assert!(show.validate(&builtins).is_err());
+    }
+}
