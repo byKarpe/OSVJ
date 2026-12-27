@@ -9,9 +9,9 @@
 
 Proyecto independiente: no contiene código, activos ni formatos de terceros y no busca compatibilidad binaria con ningún producto comercial.
 
-| Splash de precarga con caché | Estudio unificado |
-| --- | --- |
-| ![Splash](docs/images/splash.png) | ![Estudio](docs/images/estudio.png) |
+| Splash de precarga con caché | Estudio unificado | Mapeo con carta de ajuste |
+| --- | --- | --- |
+| ![Splash](docs/images/splash.png) | ![Estudio](docs/images/estudio.png) | ![Mapeo](docs/images/mapeo.png) |
 
 ## Dos experiencias, un mismo proyecto
 
@@ -29,7 +29,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Splash de precarga:** comprueba motor/shaders, lee la biblioteca y genera solo las miniaturas que falten o hayan cambiado, mostrando el progreso. Incluye **Arrancar sin precargar**.
 - **Caché persistente:** miniaturas en disco indexadas por ruta + tamaño + fecha de modificación + versión, y sello de caché de motor/shaders por versión del programa.
 - **Pregunta inicial DXV3:** si hay vídeos que no están en formato GPU, ofrece convertirlos a DXV3, usarlos sin convertir o no volver a preguntar. La conversión usa caché en disco (`%LOCALAPPDATA%\OSVJ\dxv`), codificación DXT en paralelo y se puede seguir trabajando en segundo plano.
-- **Mapeo de salida por cortes (slices):** editor con varias salidas, lienzo interactivo (arrastrar/redimensionar), recorte de origen, destino en píxeles, opacidad, suavizado, rectángulo/elipse con redondeo, perspectiva de 4 esquinas, patrón de prueba y vista previa renderizada con el mismo crate `output-mapping` que usa el motor.
+- **Mapeo de salida por cortes (slices):** editor con varias salidas, lienzo interactivo (arrastrar/redimensionar), recorte de origen, destino en píxeles, opacidad, suavizado, rectángulo/elipse con redondeo, perspectiva de 4 esquinas y vista previa renderizada con el mismo crate `output-mapping` que usa el motor. Incluye **carta de ajuste** propia con rejilla, círculos y dos cuadros dinámicos: hora + tamaño de pantalla, y nombre + tamaño del corte seleccionado, actualizados al mover o redimensionar.
 - **Actualizaciones desde GitHub:** al arrancar (y desde Ajustes) consulta las releases `vX.Y.Z` de `byKarpe/OSVJ`, avisa si hay una versión más nueva y ofrece descargarla desde GitHub.
 - **Monitor de recursos:** CPU, RAM, GPU, estado de `ffmpeg` y objetivo de FPS en el pie.
 - **Ajustes y convertidor** como paneles deslizantes de cristal integrados en el estudio, sin ventanas aparte.

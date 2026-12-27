@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
   import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
+  import logoFull from './assets/logo-full.png';
+  import logoMark from './assets/logo-mark.png';
 
   interface DriveDto {
     name: string;
@@ -79,6 +81,16 @@
     startDst: [number, number, number, number];
     scaleX: number;
     scaleY: number;
+  }
+  interface PreviewInfo {
+    clock: string;
+    screen: string;
+    slice_name: string;
+    slice_size: string;
+  }
+  interface PreviewRequest {
+    output: OutputDto;
+    info: PreviewInfo;
   }
   interface BootstrapDto {
     app_name: string;
@@ -213,7 +225,10 @@
   let slicePreview = $state<string | null>(null);
   let slicePreviewBusy = $state(false);
   let slicePreviewTimer: ReturnType<typeof setTimeout> | undefined;
-  let slicePreviewSeq = 0;
+  let previewInFlight = false;
+  let pendingPreviewRequest: PreviewRequest | null = null;
+  let lastPreviewStarted = 0;
+  let clockText = $state(formatClock(new Date()));
   let mapCanvasEl = $state<HTMLDivElement | null>(null);
   let mapDrag: MappingDrag | null = null;
   let updatePrompt = $state<UpdateInfo | null>(null);
@@ -602,6 +617,53 @@
     window.removeEventListener('pointermove', onMapPointerMove);
   }
 
+  const PREVIEW_INTERVAL_MS = 45;
+
+  function formatClock(date: Date): string {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  function queueSlicePreview(request: PreviewRequest) {
+    pendingPreviewRequest = request;
+    flushSlicePreview();
+  }
+
+  function flushSlicePreview() {
+    if (previewInFlight || !pendingPreviewRequest) return;
+    const now = performance.now();
+    const wait = PREVIEW_INTERVAL_MS - (now - lastPreviewStarted);
+    if (wait > 0) {
+      if (!slicePreviewTimer) {
+        slicePreviewTimer = setTimeout(() => {
+          slicePreviewTimer = undefined;
+          flushSlicePreview();
+        }, wait);
+      }
+      return;
+    }
+    const request = pendingPreviewRequest;
+    pendingPreviewRequest = null;
+    previewInFlight = true;
+    lastPreviewStarted = now;
+    slicePreviewBusy = true;
+    invoke<string | null>('output_preview', { output: request.output, info: request.info })
+      .then((data) => {
+        if (data) slicePreview = data;
+      })
+      .catch((err) => {
+        showToast(`Vista previa: ${String(err)}`);
+      })
+      .finally(() => {
+        previewInFlight = false;
+        if (pendingPreviewRequest) {
+          flushSlicePreview();
+        } else {
+          slicePreviewBusy = false;
+        }
+      });
+  }
+
   $effect(() => {
     if (panel !== 'mapping' || !project) return;
     const output = project.outputs?.[project.selected_output];
@@ -609,27 +671,19 @@
       slicePreview = null;
       return;
     }
+    const clock = clockText;
+    const sliceIndex = Math.min(Math.max(selectedSlice, 0), output.slices.length - 1);
+    const slice = output.slices[sliceIndex];
     const payload = JSON.parse(JSON.stringify(output)) as OutputDto;
-    if (slicePreviewTimer) clearTimeout(slicePreviewTimer);
-    slicePreviewBusy = true;
-    slicePreviewTimer = setTimeout(async () => {
-      const seq = ++slicePreviewSeq;
-      try {
-        const data = await invoke<string | null>('output_preview', { output: payload });
-        if (seq === slicePreviewSeq) {
-          slicePreview = data;
-          slicePreviewBusy = false;
-        }
-      } catch (err) {
-        if (seq === slicePreviewSeq) {
-          slicePreviewBusy = false;
-          showToast(`Vista previa: ${String(err)}`);
-        }
-      }
-    }, 140);
-    return () => {
-      if (slicePreviewTimer) clearTimeout(slicePreviewTimer);
+    const width = Math.round(Number(payload.width) || 0);
+    const height = Math.round(Number(payload.height) || 0);
+    const info: PreviewInfo = {
+      clock,
+      screen: `${width} x ${height}`,
+      slice_name: slice ? slice.name || `Corte ${sliceIndex + 1}` : 'Sin corte',
+      slice_size: slice ? `${Math.round(slice.dst[2])} x ${Math.round(slice.dst[3])}` : '---',
     };
+    queueSlicePreview({ output: payload, info });
   });
 
   function formatSize(bytes: number): string {
@@ -1126,7 +1180,10 @@
 
   onMount(() => {
     refreshResources();
-    const timer = setInterval(refreshResources, 1000);
+    const timer = setInterval(() => {
+      refreshResources();
+      clockText = formatClock(new Date());
+    }, 1000);
     return () => clearInterval(timer);
   });
 
@@ -1175,7 +1232,7 @@
     </div>
 
     <div class="brand" data-tauri-drag-region>
-      <span class="brand-mark">OS</span>
+      <img class="brand-mark" src={logoMark} alt="" draggable="false" />
       <span>OpenSource VJ <small>{boot ? `v${boot.version}` : ''}</small></span>
     </div>
 
@@ -1235,8 +1292,7 @@
     <main class="splash">
       <div class="splash-glow"></div>
       <div class="splash-card">
-        <div class="splash-logo">OS</div>
-        <h1>OpenSource VJ</h1>
+        <img class="splash-logo" src={logoFull} alt="OpenSource VJ byKarpe" draggable="false" />
         <p class="splash-sub">{boot ? `v${boot.version} · Preparando el estudio` : 'Iniciando…'}</p>
         <div class="splash-progress"><i style={`width:${preloadPercent}%`}></i></div>
         <span class="splash-percent">{Math.round(preloadPercent)}%</span>
@@ -1748,9 +1804,9 @@
                         </label>
                         <label class="map-check">
                           <input type="checkbox" bind:checked={activeOutput.test_pattern} />
-                          Patrón de prueba
+                          Carta de ajuste completa
                         </label>
-                        <span class="hint tight">Los cortes se dibujan en orden; el último tapa al anterior.</span>
+                        <span class="hint tight">La carta muestra hora, pantalla y tamaño del corte seleccionado; se actualiza al mover o redimensionar.</span>
                       </div>
                     </div>
 

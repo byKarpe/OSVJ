@@ -178,15 +178,15 @@ select {
   font-weight: 650;
 }
 .brand-mark {
-  width: 26px;
-  height: 26px;
+  width: 29px;
+  height: 29px;
   border-radius: 9px;
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  font-weight: 800;
-  background: linear-gradient(135deg, var(--pink), var(--violet));
-  box-shadow: 0 6px 18px rgba(192, 75, 255, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  padding: 2px;
+  object-fit: contain;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 6px 18px rgba(43, 212, 255, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 .brand small {
   color: var(--muted);
@@ -1763,16 +1763,12 @@ input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 .splash-logo {
-  width: 58px;
-  height: 58px;
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  background: linear-gradient(135deg, var(--pink), var(--violet));
-  box-shadow: 0 12px 32px rgba(192, 75, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  width: 238px;
+  max-width: 82%;
+  height: auto;
+  object-fit: contain;
+  margin: 2px 0 0;
+  filter: drop-shadow(0 14px 34px rgba(0, 180, 255, 0.22));
   animation: logoFloat 3.4s ease-in-out infinite alternate;
 }
 @keyframes logoFloat {

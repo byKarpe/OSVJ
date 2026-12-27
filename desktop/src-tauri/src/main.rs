@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 use std::mem::{size_of, zeroed};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 use tauri::State;
 
@@ -67,45 +67,247 @@ fn cache_hash(parts: &[String]) -> u64 {
     hash
 }
 
-#[tauri::command]
-async fn output_preview(output: OutputDto) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || output_preview_impl(output))
-        .await
-        .ok()
-        .flatten()
+/// Datos dinámicos que se pintan en los cuadros de la carta de ajuste.
+#[derive(Deserialize, Clone, Default)]
+struct PreviewInfo {
+    #[serde(default)]
+    clock: String,
+    #[serde(default)]
+    screen: String,
+    #[serde(default)]
+    slice_name: String,
+    #[serde(default)]
+    slice_size: String,
 }
 
-fn output_preview_impl(output: OutputDto) -> Option<String> {
-    let (w, h) = (1280u32, 720u32);
-    let mut data = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let idx = ((y * w + x) * 4) as usize;
-            let grid = x % 64 == 0 || y % 64 == 0;
-            let center = (x as i64 - w as i64 / 2).pow(2) + (y as i64 - h as i64 / 2).pow(2) < 3600;
-            let r = (x * 255 / w) as u8;
-            let g = (y * 255 / h) as u8;
-            let b = if grid || center {
-                255
-            } else if (x / 64 + y / 64) % 2 == 0 {
-                150
-            } else {
-                55
-            };
-            data[idx] = if grid || center { 255 } else { r };
-            data[idx + 1] = if grid || center { 255 } else { g };
-            data[idx + 2] = b;
-            data[idx + 3] = 255;
+#[tauri::command]
+async fn output_preview(output: OutputDto, info: Option<PreviewInfo>) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        output_preview_impl(output, info.unwrap_or_default())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+const PREVIEW_MAX_DIM: u32 = 640;
+const TEST_CARD_BYTES: &[u8] = include_bytes!("../../src/assets/carta-ajuste.jpg");
+
+const CARD_CYAN: [u8; 4] = [43, 212, 255, 255];
+const CARD_WHITE: [u8; 4] = [244, 247, 255, 255];
+const CARD_DIM: [u8; 4] = [145, 190, 210, 255];
+
+fn fit_chars(value: &str, max: usize) -> String {
+    let value = value.trim();
+    if value.chars().count() <= max {
+        return value.to_owned();
+    }
+    let mut out: String = value.chars().take(max.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
+fn glyph_rows(c: char) -> [u8; 7] {
+    let c = match c {
+        'á' | 'à' | 'ä' | 'â' | 'Á' | 'À' | 'Ä' | 'Â' => 'A',
+        'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'E',
+        'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'I',
+        'ó' | 'ò' | 'ö' | 'ô' | 'Ó' | 'Ò' | 'Ö' | 'Ô' => 'O',
+        'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'U',
+        'ñ' | 'Ñ' => 'N',
+        'ç' | 'Ç' => 'C',
+        other => other.to_ascii_uppercase(),
+    };
+    match c {
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        ':' => [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '/' => [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10],
+        ' ' => [0x00; 7],
+        _ => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+    }
+}
+
+fn text_width(text: &str, scale: u32) -> i32 {
+    let count = text.chars().count() as i32;
+    if count == 0 {
+        0
+    } else {
+        count * 6 * scale as i32 - scale as i32
+    }
+}
+
+fn draw_text_centered(
+    frame: &mut osvj_render_graph::Frame,
+    center_x: i32,
+    top_y: i32,
+    text: &str,
+    scale: u32,
+    color: [u8; 4],
+) {
+    let mut x = center_x - text_width(text, scale) / 2;
+    let step = 6 * scale as i32;
+    for ch in text.chars() {
+        let rows = glyph_rows(ch);
+        for (row, bits) in rows.iter().enumerate() {
+            for col in 0..5 {
+                if (bits >> (4 - col)) & 1 == 0 {
+                    continue;
+                }
+                let px = x + col as i32 * scale as i32;
+                let py = top_y + row as i32 * scale as i32;
+                for dy in 0..scale as i32 {
+                    for dx in 0..scale as i32 {
+                        let fx = px + dx;
+                        let fy = py + dy;
+                        if fx >= 0 && fy >= 0 {
+                            frame.put(fx as u32, fy as u32, color);
+                        }
+                    }
+                }
+            }
+        }
+        x += step;
+    }
+}
+
+fn draw_card_info(frame: &mut osvj_render_graph::Frame, info: &PreviewInfo) {
+    let clock = if info.clock.trim().is_empty() {
+        "--:--:--".to_owned()
+    } else {
+        fit_chars(&info.clock, 8)
+    };
+    let screen = if info.screen.trim().is_empty() {
+        "SIN SALIDA".to_owned()
+    } else {
+        fit_chars(&info.screen, 11)
+    };
+    let slice_name = if info.slice_name.trim().is_empty() {
+        "SIN CORTE".to_owned()
+    } else {
+        fit_chars(&info.slice_name, 17)
+    };
+    let slice_size = if info.slice_size.trim().is_empty() {
+        "---".to_owned()
+    } else {
+        fit_chars(&info.slice_size, 11)
+    };
+
+    // Cuadro izquierdo (x 108..447, y 283..472 en la carta original).
+    let left_x = 278;
+    let mut y = 307;
+    draw_text_centered(frame, left_x, y, "HORA", 3, CARD_CYAN);
+    y += 21 + 6;
+    draw_text_centered(frame, left_x, y, &clock, 6, CARD_WHITE);
+    y += 42 + 10;
+    draw_text_centered(frame, left_x, y, "PANTALLA", 3, CARD_CYAN);
+    y += 21 + 5;
+    draw_text_centered(frame, left_x, y, &screen, 5, CARD_WHITE);
+
+    // Cuadro derecho (x 896..1235, y 283..472 en la carta original).
+    let right_x = 1066;
+    let mut y = 330;
+    draw_text_centered(frame, right_x, y, &slice_name, 3, CARD_CYAN);
+    y += 21 + 6;
+    draw_text_centered(frame, right_x, y, &slice_size, 5, CARD_WHITE);
+    y += 35 + 12;
+    draw_text_centered(frame, right_x, y, "TAMANO EN PX", 3, CARD_DIM);
+}
+
+/// Carta de ajuste con los cuadros de información ya pintados.
+///
+/// La imagen base se decodifica una sola vez; cada vista previa solo clona el
+/// frame y dibuja los textos dinámicos antes de aplicar los cortes.
+fn test_card_frame(info: &PreviewInfo) -> Option<osvj_render_graph::Frame> {
+    static CARD: OnceLock<Option<osvj_render_graph::Frame>> = OnceLock::new();
+    let base = CARD.get_or_init(|| {
+        let decoded = image::load_from_memory(TEST_CARD_BYTES).ok()?;
+        let rgba = decoded.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        osvj_render_graph::Frame::from_rgba(w, h, rgba.into_raw())
+    });
+    let mut frame = base.as_ref()?.clone();
+    draw_card_info(&mut frame, info);
+    Some(frame)
+}
+
+/// Reduce la salida para la vista previa interactiva sin cambiar la geometría
+/// relativa de los cortes (el destino se escala en la misma proporción).
+fn preview_output_config(output: &OutputDto) -> OutputConfig {
+    let mut config = output_from_dto(output, None);
+    config.test_pattern = false;
+    let max_dim = config.width.max(config.height).max(1);
+    if max_dim > PREVIEW_MAX_DIM {
+        let scale = PREVIEW_MAX_DIM as f32 / max_dim as f32;
+        config.width = ((config.width as f32 * scale).round() as u32).max(1);
+        config.height = ((config.height as f32 * scale).round() as u32).max(1);
+        for slice in &mut config.slices {
+            slice.dst[0] *= scale;
+            slice.dst[1] *= scale;
+            slice.dst[2] *= scale;
+            slice.dst[3] *= scale;
         }
     }
-    let frame = osvj_render_graph::Frame::from_rgba(w, h, data)?;
-    let config = output_from_dto(&output, None);
+    config
+}
+
+fn output_preview_impl(output: OutputDto, info: PreviewInfo) -> Option<String> {
+    let frame = test_card_frame(&info)?;
+    let mut config = preview_output_config(&output);
+    if output.test_pattern {
+        config = OutputConfig::full_frame("Carta de ajuste", config.width, config.height);
+    }
     let canvas = osvj_output_mapping::render_output(&frame, &config);
-    let image = image::RgbaImage::from_raw(canvas.width, canvas.height, canvas.data)?;
     let mut png = Vec::new();
-    image
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .ok()?;
+    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+        &mut png,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Sub,
+    );
+    image::ImageEncoder::write_image(
+        encoder,
+        &canvas.data,
+        canvas.width,
+        canvas.height,
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
     Some(format!("data:image/png;base64,{}", bytes_to_base64(&png)))
 }
 

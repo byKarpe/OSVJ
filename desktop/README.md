@@ -54,6 +54,6 @@ desktop/
 
 ## Estado
 
-Esta interfaz es la nueva base visual y de producto (estilo macOS moderno, splash de precarga con caché, monitor de recursos, biblioteca con miniaturas, lanzador de clips, mapeo de salida con cortes y vista previa, ajustes, convertidor DXV3 en caché y aviso de actualizaciones desde GitHub Releases). La app clásica en egui (`crates/app-shell`) sigue disponible en el repositorio con el motor completo de composición, audio, MIDI/OSC/DMX y grabación.
+Esta interfaz es la nueva base visual y de producto (estilo macOS moderno, splash de precarga con caché, monitor de recursos, biblioteca con miniaturas, lanzador de clips, mapeo de salida con cortes, vista previa y carta de ajuste dinámica, ajustes, convertidor DXV3 en caché y aviso de actualizaciones desde GitHub Releases). La app clásica en egui (`crates/app-shell`) sigue disponible en el repositorio con el motor completo de composición, audio, MIDI/OSC/DMX y grabación.
 
 > Las actualizaciones se detectan en las releases de `github.com/byKarpe/OSVJ` cuya etiqueta tenga formato `vX.Y.Z` y no estén marcadas como preliminares. La descarga se abre en el navegador; la app no se autoinstala.
