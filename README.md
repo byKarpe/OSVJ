@@ -19,10 +19,10 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 | --- | --- | --- |
 | Interfaz | Tauri 2 + Svelte 5 + TypeScript | eframe / egui |
 | Estilo | Glass oscuro índigo/violeta, animaciones, splash | Tema Mac Seamless |
-| Estado | **v0.9 · base moderna en migración activa** | **v0.7 · motor completo** |
+| Estado | **v0.10 · base moderna en migración activa** | **v0.7 · motor completo** |
 | Sesión VJ | Biblioteca, monitores, lanzador 8 columnas × 4 capas, “Ahora sonando”, inspector | Composición GPU, audio, efectos, salidas, grabación, MIDI/OSC/DMX |
 
-### Novedades de la interfaz v0.9
+### Novedades de la interfaz v0.10
 
 - **Estudio unificado:** biblioteca con miniaturas a la izquierda, transporte + monitores **EN VIVO / PREVIEW** + lanzador de clips en el centro, y **Ahora sonando** + selección a la derecha. Todo se ve en una sola ventana.
 - **Ventana Mac Seamless:** sin barra de título del sistema, semáforos propios, fondo continuo con halos de luz y superficies de cristal.
@@ -35,7 +35,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Ajustes y convertidor** como paneles deslizantes de cristal integrados en el estudio, sin ventanas aparte.
 - **Backend Rust real:** el frontend consume los crates `project-model`, `project-format`, `media-library`, `video-io`, `dxv`, `output-mapping`, `render-graph` y `diagnostics` mediante comandos Tauri tipados y tareas en segundo plano (`spawn_blocking`).
 
-> La interfaz v0.9 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
+> La interfaz v0.10 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
 
 ## Motor y funcionalidades (OSVJ Clásico v0.7)
 
@@ -47,7 +47,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Control en directo:** MIDI con MIDI learn, OSC por UDP y Art-Net/DMX.
 - **Proyecto:** formato `.osvj` versionado, guardado atómico, autosave y `OSVJ.exe --selftest`.
 
-## Empezar con la nueva interfaz (v0.9)
+## Empezar con la nueva interfaz (v0.10)
 
 Requisitos: **Node.js 20+**, **Rust 1.85+** (el repo fija `1.100.0` en `rust-toolchain.toml`) y **WebView2** (incluido en Windows 11).
 

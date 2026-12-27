@@ -98,7 +98,7 @@ guardado y reabierto sin pérdida de datos.
 | D-04 | GPU mínima | DX12 feature level 12_1 o Vulkan 1.2, 4 GB VRAM | Propuesto | PoC-1 en hardware mínimo |
 | D-05 | Audio | v0.2: reproducción con `rodio` (WASAPI compartido) por capa, volumen y velocidad; sin callback propio | v0.2 implementada | `audio-engine`, prueba manual con MP3/WAV/FLAC |
 | D-06 | Persistencia | JSON versionado con `schema_version` y guardado atómico | v0.2 implementada | §6 y `UC-03` |
-| D-07 | Distribución | Binario MSI/Inno en Fase 7; la interfaz v0.9 comprueba GitHub Releases y avisa con enlace de descarga manual | Implementado en `desktop/` (aviso, sin autoinstalación) | `desktop/src/App.svelte` |
+| D-07 | Distribución | Binario MSI/Inno en Fase 7; la interfaz v0.10 comprueba GitHub Releases y avisa con enlace de descarga manual | Implementado en `desktop/` (aviso, sin autoinstalación) | `desktop/src/App.svelte` |
 | D-08 | Licencia del producto | **MIT** | Decidida y publicada | AC-13 |
 | D-09 | Platforma secundaria | macOS (Metal) y Linux (Vulkan) solo tras estabilizar Windows | Aplazado | Fase 7+ |
 
