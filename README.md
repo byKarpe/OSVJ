@@ -1,6 +1,6 @@
 # OpenSource VJ · OSVJ
 
-**Mezclador audiovisual VJ en directo**, con motor en **Rust** y una nueva interfaz de escritorio con estética **macOS / CleanMyMac** construida sobre **Tauri 2 + Svelte 5 + TypeScript**.
+**Mezclador audiovisual VJ en directo**, con motor en **Rust** y una nueva interfaz de escritorio de estilo **macOS moderno** construida sobre **Tauri 2 + Svelte 5 + TypeScript**.
 
 ![Rust](https://img.shields.io/badge/Rust-1.100+-000000?logo=rust&logoColor=white)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
@@ -28,10 +28,12 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Ventana Mac Seamless:** sin barra de título del sistema, semáforos propios, fondo continuo con halos de luz y superficies de cristal.
 - **Splash de precarga:** comprueba motor/shaders, lee la biblioteca y genera solo las miniaturas que falten o hayan cambiado, mostrando el progreso. Incluye **Arrancar sin precargar**.
 - **Caché persistente:** miniaturas en disco indexadas por ruta + tamaño + fecha de modificación + versión, y sello de caché de motor/shaders por versión del programa.
-- **Pregunta inicial DXV3:** si hay vídeos que no están en formato GPU, ofrece convertirlos a DXV3, usarlos sin convertir o no volver a preguntar.
+- **Pregunta inicial DXV3:** si hay vídeos que no están en formato GPU, ofrece convertirlos a DXV3, usarlos sin convertir o no volver a preguntar. La conversión usa caché en disco (`%LOCALAPPDATA%\OSVJ\dxv`), codificación DXT en paralelo y se puede seguir trabajando en segundo plano.
+- **Mapeo de salida por cortes (slices):** editor con varias salidas, lienzo interactivo (arrastrar/redimensionar), recorte de origen, destino en píxeles, opacidad, suavizado, rectángulo/elipse con redondeo, perspectiva de 4 esquinas, patrón de prueba y vista previa renderizada con el mismo crate `output-mapping` que usa el motor.
+- **Actualizaciones desde GitHub:** al arrancar (y desde Ajustes) consulta las releases `vX.Y.Z` de `byKarpe/OSVJ`, avisa si hay una versión más nueva y ofrece descargarla desde GitHub.
 - **Monitor de recursos:** CPU, RAM, GPU, estado de `ffmpeg` y objetivo de FPS en el pie.
 - **Ajustes y convertidor** como paneles deslizantes de cristal integrados en el estudio, sin ventanas aparte.
-- **Backend Rust real:** el frontend consume los crates `project-model`, `project-format`, `media-library`, `video-io`, `dxv` y `diagnostics` mediante comandos Tauri tipados y tareas en segundo plano (`spawn_blocking`).
+- **Backend Rust real:** el frontend consume los crates `project-model`, `project-format`, `media-library`, `video-io`, `dxv`, `output-mapping`, `render-graph` y `diagnostics` mediante comandos Tauri tipados y tareas en segundo plano (`spawn_blocking`).
 
 > La interfaz v0.9 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
 
@@ -64,6 +66,17 @@ npx tauri build --no-bundle           # release
 ```
 
 El binario queda en `desktop/src-tauri/target/<perfil>/osvj-desktop.exe`.
+
+### Publicar una actualización (GitHub Releases)
+
+La interfaz comprueba `https://api.github.com/repos/byKarpe/OSVJ/releases` y solo tiene en cuenta releases **no preliminares** cuya etiqueta sea semántica con el formato `vX.Y.Z` (por ejemplo `v0.10.0`). Para publicar una versión nueva:
+
+1. Subir la versión en `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json` y `desktop/package.json`.
+2. Compilar con `npx tauri build --no-bundle` (o el empaquetado que corresponda).
+3. Crear una release nueva en GitHub con etiqueta `vX.Y.Z`, sin marcar “pre-release”, y adjuntar el ejecutable o ZIP portable.
+4. Opcional: poner las notas del cambio en la descripción de la release; la app las muestra en el aviso de actualización.
+
+La app avisa con las opciones **Descargar**, **Más tarde** y **No avisar de esta versión**; la descarga se abre en el navegador desde la página de la release.
 
 ## Empezar con OSVJ Clásico (v0.7)
 
@@ -149,4 +162,4 @@ Reglas de dependencia en `docs/ARCHITECTURE.md`; presupuesto de rendimiento y m�
 
 ## Licencia
 
-La licencia del producto está pendiente de decisión (ver `docs/SPEC.md`, AC-13). Hasta que se registre una, el código no publica un identificador SPDX.
+Proyecto **Open Source** publicado bajo licencia **MIT**. Consulta [`LICENSE`](LICENSE).

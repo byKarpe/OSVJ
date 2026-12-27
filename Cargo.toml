@@ -9,6 +9,7 @@ exclude = ["poc", "desktop/src-tauri"]
 version = "0.7.0"
 edition = "2024"
 rust-version = "1.85"
+license = "MIT"
 
 [workspace.dependencies]
 log = "0.4"
@@ -24,9 +25,16 @@ eframe = "0.38"
 rfd = "0.18"
 rayon = "1"
 
-# La licencia del producto sigue abierta (ver docs/SPEC.md, AC-13). No se declara
-# un identificador SPDX hasta que exista una decisión registrada.
-# license = "PENDIENTE"
+# La conversión DXV3 es sensible al rendimiento: incluso en compilaciones de
+# desarrollo conviene que el codificador y el mapeo se compilen optimizados.
+[profile.dev.package.osvj-dxv]
+opt-level = 3
+
+[profile.dev.package.osvj-output-mapping]
+opt-level = 2
+
+[profile.dev.package.osvj-render-graph]
+opt-level = 2
 
 [workspace.lints.rust]
 missing_docs = "warn"

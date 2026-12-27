@@ -2,6 +2,7 @@
   "name": "osvj-desktop-ui",
   "private": true,
   "version": "0.9.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

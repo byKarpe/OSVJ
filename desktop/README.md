@@ -39,7 +39,10 @@ El ejecutable queda en `src-tauri/target/<perfil>/osvj-desktop.exe`.
 | `resource_usage` | CPU y RAM del sistema |
 | `save_project` | Guarda el proyecto en el autosave `.osvj` |
 | `save_settings` | Actualiza `settings.json` conservando el resto de claves |
-| `convert_video` | Conversión real a DXV3 con `osvj-dxv` y `ffmpeg` |
+| `dxv_missing` | Filtra los vídeos que aún no tienen DXV3 en caché |
+| `convert_video` | Conversión real a DXV3 en caché con `osvj-dxv` y `ffmpeg` (reutiliza resultados y codifica en paralelo) |
+| `output_preview` | Renderiza una salida con `osvj-output-mapping` (cortes, formas, perspectiva y patrón de prueba) |
+| `open_external` | Abre enlaces permitidos de `github.com/byKarpe/OSVJ` para descargar actualizaciones |
 
 ## Estructura
 
@@ -51,4 +54,6 @@ desktop/
 
 ## Estado
 
-Esta interfaz es la nueva base visual y de producto (pulido estilo macOS/CleanMyMac, splash de precarga con caché, monitor de recursos, biblioteca con miniaturas, lanzador de clips, ajustes y convertidor DXV3). La app clásica en egui (`crates/app-shell`) sigue disponible en el repositorio con el motor completo de composición, audio, MIDI/OSC/DMX y grabación.
+Esta interfaz es la nueva base visual y de producto (estilo macOS moderno, splash de precarga con caché, monitor de recursos, biblioteca con miniaturas, lanzador de clips, mapeo de salida con cortes y vista previa, ajustes, convertidor DXV3 en caché y aviso de actualizaciones desde GitHub Releases). La app clásica en egui (`crates/app-shell`) sigue disponible en el repositorio con el motor completo de composición, audio, MIDI/OSC/DMX y grabación.
+
+> Las actualizaciones se detectan en las releases de `github.com/byKarpe/OSVJ` cuya etiqueta tenga formato `vX.Y.Z` y no estén marcadas como preliminares. La descarga se abre en el navegador; la app no se autoinstala.

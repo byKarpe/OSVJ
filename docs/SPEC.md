@@ -98,8 +98,8 @@ guardado y reabierto sin pérdida de datos.
 | D-04 | GPU mínima | DX12 feature level 12_1 o Vulkan 1.2, 4 GB VRAM | Propuesto | PoC-1 en hardware mínimo |
 | D-05 | Audio | v0.2: reproducción con `rodio` (WASAPI compartido) por capa, volumen y velocidad; sin callback propio | v0.2 implementada | `audio-engine`, prueba manual con MP3/WAV/FLAC |
 | D-06 | Persistencia | JSON versionado con `schema_version` y guardado atómico | v0.2 implementada | §6 y `UC-03` |
-| D-07 | Distribución | Binario MSI/Inno en Fase 7; sin auto-update en MVP | Propuesto | Fase 7 |
-| D-08 | Licencia del producto | **Sin decidir** | Bloqueante para distribución | AC-13 |
+| D-07 | Distribución | Binario MSI/Inno en Fase 7; la interfaz v0.9 comprueba GitHub Releases y avisa con enlace de descarga manual | Implementado en `desktop/` (aviso, sin autoinstalación) | `desktop/src/App.svelte` |
+| D-08 | Licencia del producto | **MIT** | Decidida y publicada | AC-13 |
 | D-09 | Platforma secundaria | macOS (Metal) y Linux (Vulkan) solo tras estabilizar Windows | Aplazado | Fase 7+ |
 
 **Consecuencia de D-01/D-02:** todo lo específico de Win32 (WASAPI, Media Foundation para decode
@@ -263,7 +263,7 @@ evidencia enlazada. Estado actual: workspace creado, documentación en borrador.
 | AC-10 | Cuatro PoC ejecutados con resultados medidos y veredicto pasa/no pasa | `docs/POC-PLAN.md` + `artifacts/` | Pendiente |
 | AC-11 | Grafo de dependencias entre crates sin ciclos y conforme a la política | `scripts/check-architecture.ps1` | Cumplido (16 crates sin aristas) |
 | AC-12 | Workspace compila y CI en verde: fmt, clippy, test, check | `.github/workflows/ci.yml` | Pendiente de primer push |
-| AC-13 | Licencia del producto decidida y coherente con las dependencias elegidas | ADR + `LICENSE` | Pendiente |
+| AC-13 | Licencia del producto decidida y coherente con las dependencias elegidas | `LICENSE` MIT y `docs/CRATE-DECISIONS.md` DEP-09 | Cumplido |
 | AC-14 | Cada riesgo abierto tiene mitigación y decisión asignada | `docs/SPEC.md` §9 | Pendiente |
 | AC-15 | Los cuatro PoC tienen presupuesto de tiempo y responsable | `docs/POC-PLAN.md` | Pendiente |
 
@@ -286,7 +286,7 @@ medición.
 | R-07 | Formato de proyecto mal diseñado antes de conocer el dominio | Migraciones dolorosas | Congelar esquema tras Fase 1; versionar desde el primer commit | 1 |
 | R-08 | Plugins de terceros con crashes o ABI incompatible | Inestabilidad y soporte | Fuera del MVP; sandbox por proceso en Fase 6 | 6 |
 | R-09 | Expectativa de compatibilidad con `.avc`/presets/Wire | Confusión de usuarios | Comunicación explícita de no compatibilidad | 0 |
-| R-10 | Licencia del producto sin decidir | No se puede publicar | AC-13 antes de Fase 1 | 0 |
+| R-10 | Licencia del producto sin decidir | No se puede publicar | Resuelto: licencia MIT aprobada (AC-13, `LICENSE`) | 0 |
 | R-11 | Rutas Unicode y volúmenes de red | Medios no encontrados | UC-14 y UC-05; pruebas con rutas largas y caracteres no ASCII | 2 |
 
 ---

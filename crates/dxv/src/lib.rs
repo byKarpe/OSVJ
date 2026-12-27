@@ -14,6 +14,7 @@
 //!   FFmpeg: cabecera de 12 bytes, textura DXT sin compresión intermedia.
 //! - El contenedor es QuickTime mínimo con una pista de vídeo `DXD3`.
 
+use rayon::prelude::*;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -72,24 +73,37 @@ pub fn encode_frame(rgba: &[u8], width: u32, height: u32, dxt5: bool) -> Vec<u8>
     let h = height.max(1);
     let aligned_w = w.div_ceil(16) * 16;
     let aligned_h = h.div_ceil(4) * 4;
-    let mut blocks = Vec::with_capacity(((aligned_w / 4) * (aligned_h / 4) * 16) as usize);
-    let mut color_block = [0u8; 8];
-    let mut alpha_block = [0u8; 8];
+    let blocks_x = aligned_w / 4;
+    let rows = aligned_h / 4;
+    let block_bytes = if dxt5 { 16usize } else { 8usize };
+    let row_bytes = blocks_x as usize * block_bytes;
+    let blocks_len = rows as usize * row_bytes;
 
-    for by in (0..aligned_h).step_by(4) {
-        for bx in (0..aligned_w).step_by(4) {
-            if dxt5 {
-                encode_alpha_block(rgba, w, h, bx, by, &mut alpha_block);
-                blocks.extend_from_slice(&alpha_block);
+    // Se reserva el paquete completo una sola vez. Cada fila de bloques DXT es
+    // independiente, así que se rellena en paralelo sobre su propio tramo sin
+    // asignaciones intermedias y conservando el orden exacto del formato DXV3.
+    let mut packet = vec![0u8; 12 + blocks_len];
+    packet[..12].copy_from_slice(&packet_header(blocks_len, dxt5));
+    packet[12..]
+        .par_chunks_mut(row_bytes)
+        .enumerate()
+        .for_each(|(row, out_row)| {
+            let by = row as u32 * 4;
+            let mut color_block = [0u8; 8];
+            let mut alpha_block = [0u8; 8];
+            let mut cursor = 0usize;
+            for column in 0..blocks_x {
+                let bx = column * 4;
+                if dxt5 {
+                    encode_alpha_block(rgba, w, h, bx, by, &mut alpha_block);
+                    out_row[cursor..cursor + 8].copy_from_slice(&alpha_block);
+                    cursor += 8;
+                }
+                encode_color_block(rgba, w, h, bx, by, dxt5, &mut color_block);
+                out_row[cursor..cursor + 8].copy_from_slice(&color_block);
+                cursor += 8;
             }
-            encode_color_block(rgba, w, h, bx, by, dxt5, &mut color_block);
-            blocks.extend_from_slice(&color_block);
-        }
-    }
-
-    let mut packet = Vec::with_capacity(12 + blocks.len());
-    packet.extend_from_slice(&packet_header(blocks.len(), dxt5));
-    packet.extend_from_slice(&blocks);
+        });
     packet
 }
 

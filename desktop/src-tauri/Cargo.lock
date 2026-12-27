@@ -2103,8 +2103,10 @@ dependencies = [
  "osvj-diagnostics",
  "osvj-dxv",
  "osvj-media-library",
+ "osvj-output-mapping",
  "osvj-project-format",
  "osvj-project-model",
+ "osvj-render-graph",
  "osvj-video-io",
  "rfd",
  "serde",
@@ -2125,6 +2127,7 @@ name = "osvj-dxv"
 version = "0.7.0"
 dependencies = [
  "log",
+ "rayon",
 ]
 
 [[package]]
@@ -2133,6 +2136,15 @@ version = "0.7.0"
 dependencies = [
  "image",
  "log",
+ "osvj-project-model",
+ "osvj-render-graph",
+ "rayon",
+]
+
+[[package]]
+name = "osvj-output-mapping"
+version = "0.7.0"
+dependencies = [
  "osvj-project-model",
  "osvj-render-graph",
  "rayon",

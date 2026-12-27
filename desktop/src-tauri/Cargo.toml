@@ -2,6 +2,7 @@
 name = "osvj-desktop"
 version = "0.9.0"
 edition = "2024"
+license = "MIT"
 description = "Interfaz moderna OSVJ (Tauri + Svelte) sobre el motor Rust"
 
 [build-dependencies]
@@ -19,3 +20,16 @@ osvj-media-library = { path = "../../crates/media-library" }
 osvj-video-io = { path = "../../crates/video-io" }
 osvj-dxv = { path = "../../crates/dxv" }
 osvj-diagnostics = { path = "../../crates/diagnostics" }
+osvj-output-mapping = { path = "../../crates/output-mapping" }
+osvj-render-graph = { path = "../../crates/render-graph" }
+
+# En desarrollo (tauri dev / build --debug) el codificador DXV3 y el mapeo de
+# salidas se compilan optimizados para que convertir y previsualizar sea ágil.
+[profile.dev.package.osvj-dxv]
+opt-level = 3
+
+[profile.dev.package.osvj-output-mapping]
+opt-level = 2
+
+[profile.dev.package.osvj-render-graph]
+opt-level = 2

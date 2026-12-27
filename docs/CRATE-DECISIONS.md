@@ -95,7 +95,7 @@ el registro §4.
 | DEP-06 | 2026-12-07 | Audio con `rodio` 0.21 (WASAPI compartido), sin callback propio | v0.2 en uso | Aprobada |
 | DEP-07 | 2026-12-07 | Vídeo mediante el ejecutable `ffmpeg` externo por tubería, no enlazado | v0.2 en uso | Aprobada |
 | DEP-08 | — | Runtime asíncrono o hilos propios | PoC-2/3 | Pendiente |
-| DEP-09 | — | Licencia del producto | `SPEC` AC-13 | Pendiente |
+| DEP-09 | 2026-12-27 | Licencia del producto: MIT | `LICENSE`, `Cargo.toml`, `SPEC` AC-13 | Aprobada |
 | DEP-10 | 2026-12-07 | MIDI con `midir` 0.10; OSC y Art-Net/DMX con `std::net::UdpSocket` propio | v0.3 en uso, pruebas de crates y sonda UDP | Aprobada |
 | DEP-11 | 2026-12-07 | Análisis espectral con `rustfft` 6 (FFT 1024, salto 512, 8 bandas) | v0.3, selftest-espectro.png | Aprobada |
 | DEP-12 | 2026-12-07 | Grabación MP4 mediante `ffmpeg` externo (build GPL v3 incluido como ejecutable separado) | `dist/ffmpeg/`, selftest-grabacion.mp4, `ffprobe` | Aprobada con condiciones (avisos y fuente incluidos) |

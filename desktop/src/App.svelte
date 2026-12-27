@@ -30,6 +30,25 @@
     kind: string;
     path: string | null;
   }
+  interface SliceDto {
+    name: string;
+    enabled: boolean;
+    src: [number, number, number, number];
+    dst: [number, number, number, number];
+    opacity: number;
+    softness: number;
+    warp: [number, number, number, number, number, number, number, number];
+    shape: 'rect' | 'ellipse';
+    corner: number;
+  }
+  interface OutputDto {
+    name: string;
+    width: number;
+    height: number;
+    test_pattern: boolean;
+    monitor: number | null;
+    slices: SliceDto[];
+  }
   interface ProjectDto {
     name: string;
     bpm: number;
@@ -38,6 +57,28 @@
     columns: number;
     layers: LayerDto[];
     media: ProjectMediaDto[];
+    outputs: OutputDto[];
+    selected_output: number;
+  }
+  interface UpdateInfo {
+    version: string;
+    tag: string;
+    name: string;
+    url: string;
+    notes: string;
+    publishedAt: string;
+    downloadUrl: string | null;
+    assets: { name: string; url: string; size: number }[];
+  }
+  interface MappingDrag {
+    outputIndex: number;
+    sliceIndex: number;
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    startDst: [number, number, number, number];
+    scaleX: number;
+    scaleY: number;
   }
   interface BootstrapDto {
     app_name: string;
@@ -83,11 +124,20 @@
     version: string;
   }
 
-  type Panel = 'convert' | 'settings';
+  type Panel = 'convert' | 'settings' | 'mapping';
+
+  const warpCorners = [
+    { label: 'Sup. izq.', offset: 0 },
+    { label: 'Sup. der.', offset: 2 },
+    { label: 'Inf. der.', offset: 4 },
+    { label: 'Inf. izq.', offset: 6 },
+  ] as const;
 
   const icons: Record<string, string> = {
     studio:
       '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11M14 9v11"/>',
+    mapping:
+      '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h5v4H7zM8 20h8M12 16v4"/>',
     convert:
       '<path d="M4 7h11l-3-3M20 17H9l3 3"/><path d="M20 7v5H4V7M4 17v-5h16v5"/>',
     settings:
@@ -158,18 +208,44 @@
     done: number;
     total: number;
   } | null>(null);
+  let batchModalHidden = $state(false);
+  let selectedSlice = $state(0);
+  let slicePreview = $state<string | null>(null);
+  let slicePreviewBusy = $state(false);
+  let slicePreviewTimer: ReturnType<typeof setTimeout> | undefined;
+  let slicePreviewSeq = 0;
+  let mapCanvasEl = $state<HTMLDivElement | null>(null);
+  let mapDrag: MappingDrag | null = null;
+  let updatePrompt = $state<UpdateInfo | null>(null);
+  let updateAvailable = $state<UpdateInfo | null>(null);
+  let updateChecking = $state(false);
+  let updateError = $state<string | null>(null);
 
   let statusLabel = $derived(
     loading
       ? 'Cargando estudio…'
       : panel === 'settings'
         ? 'Ajustes abiertos'
-        : panel === 'convert'
-          ? 'Convertidor DXV3 abierto'
-          : listing
-            ? `Listo · ${listing.dir}`
-            : 'Listo',
+        : panel === 'mapping'
+          ? 'Mapeo de salida abierto'
+          : panel === 'convert'
+            ? 'Convertidor DXV3 abierto'
+            : listing
+              ? `Listo · ${listing.dir}`
+              : 'Listo',
   );
+
+  let activeOutput = $derived.by(() => {
+    if (!project || !project.outputs || project.outputs.length === 0) return null;
+    const index = Math.min(Math.max(project.selected_output ?? 0, 0), project.outputs.length - 1);
+    return project.outputs[index] ?? null;
+  });
+
+  let activeSlice = $derived.by(() => {
+    if (!activeOutput || activeOutput.slices.length === 0) return null;
+    const index = Math.min(Math.max(selectedSlice, 0), activeOutput.slices.length - 1);
+    return activeOutput.slices[index] ?? null;
+  });
 
   async function refreshResources() {
     try {
@@ -223,6 +299,338 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = null), 2600);
   }
+
+  function parseVersion(value: string): number[] | null {
+    const match = value.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/i);
+    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+  }
+
+  function compareVersions(a: number[], b: number[]): number {
+    for (let index = 0; index < 3; index += 1) {
+      const diff = (a[index] ?? 0) - (b[index] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  }
+
+  function formatDate(iso: string): string {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : date.toLocaleDateString('es-UY', { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  async function checkForUpdates(manual = false) {
+    if (updateChecking) return;
+    updateChecking = true;
+    updateError = null;
+    try {
+      const response = await fetch('https://api.github.com/repos/byKarpe/OSVJ/releases?per_page=30', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!response.ok) {
+        throw new Error(`GitHub respondió ${response.status}`);
+      }
+      const releases = (await response.json()) as Array<Record<string, unknown>>;
+      const current = parseVersion(`v${boot?.version ?? '0.0.0'}`) ?? [0, 0, 0];
+      let best: { version: number[]; info: UpdateInfo } | null = null;
+      for (const release of releases) {
+        if (!release || release.draft || release.prerelease) continue;
+        const tag = String(release.tag_name ?? '');
+        const version = parseVersion(tag);
+        if (!version || compareVersions(version, current) <= 0) continue;
+        if (best && compareVersions(version, best.version) <= 0) continue;
+        const rawAssets = Array.isArray(release.assets)
+          ? (release.assets as Array<Record<string, unknown>>)
+          : [];
+        const assets = rawAssets.map((asset) => ({
+          name: String(asset.name ?? ''),
+          url: String(asset.browser_download_url ?? ''),
+          size: Number(asset.size ?? 0),
+        }));
+        const preferred =
+          assets.find(
+            (asset) => /win|windows/i.test(asset.name) && /\.(zip|exe|msi)$/i.test(asset.name),
+          ) ??
+          assets.find((asset) => /\.(zip|exe|msi)$/i.test(asset.name)) ??
+          assets[0] ??
+          null;
+        best = {
+          version,
+          info: {
+            version: version.join('.'),
+            tag,
+            name: String(release.name ?? tag),
+            url: String(release.html_url ?? 'https://github.com/byKarpe/OSVJ/releases'),
+            notes: String(release.body ?? '').trim(),
+            publishedAt: String(release.published_at ?? ''),
+            downloadUrl: preferred?.url ?? null,
+            assets,
+          },
+        };
+      }
+      updateAvailable = best?.info ?? null;
+      if (best) {
+        const skipped =
+          typeof localStorage !== 'undefined'
+            ? localStorage.getItem('osvj.skipUpdateVersion')
+            : null;
+        if (manual || skipped !== best.info.version) {
+          updatePrompt = best.info;
+        }
+        if (manual) showToast(`Nueva versión disponible: v${best.info.version}`);
+      } else if (manual) {
+        showToast(`Tenés la última versión (v${boot?.version ?? '—'})`);
+      }
+    } catch (err) {
+      updateError = String(err);
+      if (manual) showToast(`No se pudo comprobar actualizaciones: ${String(err)}`);
+    } finally {
+      updateChecking = false;
+    }
+  }
+
+  async function openReleaseUrl(url: string) {
+    try {
+      await invoke('open_external', { url });
+    } catch (err) {
+      showToast(`No se pudo abrir el enlace: ${String(err)}`);
+    }
+  }
+
+  async function openUpdateDownload() {
+    const url =
+      updateAvailable?.downloadUrl ??
+      updateAvailable?.url ??
+      updatePrompt?.downloadUrl ??
+      updatePrompt?.url ??
+      'https://github.com/byKarpe/OSVJ/releases';
+    await openReleaseUrl(url);
+  }
+
+  async function openReleasePage() {
+    await openReleaseUrl('https://github.com/byKarpe/OSVJ/releases');
+  }
+
+  function dismissUpdate(never = false) {
+    if (never && updatePrompt && typeof localStorage !== 'undefined') {
+      localStorage.setItem('osvj.skipUpdateVersion', updatePrompt.version);
+    }
+    updatePrompt = null;
+  }
+
+  function roundMap(value: number): number {
+    return Math.round(value * 10) / 10;
+  }
+
+  function clampMap(value: number, min: number, max: number): number {
+    return Math.min(Math.max(value, min), max);
+  }
+
+  function makeSlice(width: number, height: number, number: number, full = false): SliceDto {
+    return {
+      name: full ? `Pantalla ${number}` : `Corte ${number}`,
+      enabled: true,
+      src: [0, 0, 1, 1],
+      dst: full ? [0, 0, width, height] : [width * 0.18, height * 0.18, width * 0.64, height * 0.64],
+      opacity: 1,
+      softness: 0,
+      warp: [0, 0, 0, 0, 0, 0, 0, 0],
+      shape: 'rect',
+      corner: 0,
+    };
+  }
+
+  function makeOutput(number: number, width = 1280, height = 720): OutputDto {
+    return {
+      name: `Salida ${number}`,
+      width,
+      height,
+      test_pattern: false,
+      monitor: null,
+      slices: [makeSlice(width, height, number, true)],
+    };
+  }
+
+  function selectOutput(index: number) {
+    if (!project || !project.outputs[index]) return;
+    project.selected_output = index;
+    selectedSlice = 0;
+  }
+
+  function addOutput() {
+    if (!project) return;
+    const number = project.outputs.length + 1;
+    const width = settings.work_size[0] || 1280;
+    const height = settings.work_size[1] || 720;
+    project.outputs.push(makeOutput(number, width, height));
+    project.selected_output = project.outputs.length - 1;
+    selectedSlice = 0;
+    showToast(`Salida ${number} creada`);
+  }
+
+  function duplicateOutput() {
+    if (!project || !activeOutput) return;
+    const clone = JSON.parse(JSON.stringify(activeOutput)) as OutputDto;
+    clone.name = `${activeOutput.name || 'Salida'} copia`;
+    project.outputs.push(clone);
+    project.selected_output = project.outputs.length - 1;
+    selectedSlice = 0;
+    showToast('Salida duplicada');
+  }
+
+  function removeOutput() {
+    if (!project || project.outputs.length <= 1) return;
+    const index = project.selected_output;
+    project.outputs.splice(index, 1);
+    project.selected_output = Math.min(index, project.outputs.length - 1);
+    selectedSlice = 0;
+    showToast('Salida eliminada');
+  }
+
+  function addSlice(full = false) {
+    if (!activeOutput) return;
+    const number = activeOutput.slices.length + 1;
+    activeOutput.slices.push(
+      makeSlice(Math.max(activeOutput.width, 1), Math.max(activeOutput.height, 1), number, full),
+    );
+    selectedSlice = activeOutput.slices.length - 1;
+  }
+
+  function duplicateSlice() {
+    if (!activeOutput || !activeSlice) return;
+    const copy = JSON.parse(JSON.stringify(activeSlice)) as SliceDto;
+    copy.name = `${activeSlice.name || 'Corte'} copia`;
+    copy.dst = [
+      copy.dst[0] + 24,
+      copy.dst[1] + 24,
+      copy.dst[2],
+      copy.dst[3],
+    ];
+    activeOutput.slices.push(copy);
+    selectedSlice = activeOutput.slices.length - 1;
+  }
+
+  function removeSlice(index: number) {
+    if (!activeOutput) return;
+    activeOutput.slices.splice(index, 1);
+    selectedSlice = Math.min(selectedSlice, Math.max(activeOutput.slices.length - 1, 0));
+  }
+
+  function resetWarp(slice: SliceDto) {
+    slice.warp = [0, 0, 0, 0, 0, 0, 0, 0];
+  }
+
+  function fillSlice(slice: SliceDto) {
+    if (!activeOutput) return;
+    slice.src = [0, 0, 1, 1];
+    slice.dst = [0, 0, Math.max(activeOutput.width, 1), Math.max(activeOutput.height, 1)];
+  }
+
+  function centerSlice(slice: SliceDto) {
+    if (!activeOutput) return;
+    slice.dst = [
+      (activeOutput.width - slice.dst[2]) * 0.5,
+      (activeOutput.height - slice.dst[3]) * 0.5,
+      slice.dst[2],
+      slice.dst[3],
+    ];
+  }
+
+  function fitSlice16x9(slice: SliceDto) {
+    if (!activeOutput) return;
+    const canvasW = Math.max(activeOutput.width, 1);
+    const canvasH = Math.max(activeOutput.height, 1);
+    const targetH = Math.min((canvasW / 16) * 9, canvasH);
+    const targetW = targetH * (16 / 9);
+    slice.dst = [
+      (canvasW - targetW) * 0.5,
+      (canvasH - targetH) * 0.5,
+      targetW,
+      targetH,
+    ];
+  }
+
+  function startMapDrag(event: PointerEvent, index: number, mode: 'move' | 'resize') {
+    if (!project || !activeOutput || !mapCanvasEl) return;
+    const slice = activeOutput.slices[index];
+    if (!slice) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectedSlice = index;
+    const rect = mapCanvasEl.getBoundingClientRect();
+    mapDrag = {
+      outputIndex: project.selected_output,
+      sliceIndex: index,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      startDst: [...slice.dst] as [number, number, number, number],
+      scaleX: activeOutput.width / Math.max(rect.width, 1),
+      scaleY: activeOutput.height / Math.max(rect.height, 1),
+    };
+    window.addEventListener('pointermove', onMapPointerMove);
+    window.addEventListener('pointerup', stopMapDrag, { once: true });
+  }
+
+  function onMapPointerMove(event: PointerEvent) {
+    if (!mapDrag || !project) return;
+    const output = project.outputs[mapDrag.outputIndex];
+    const slice = output?.slices[mapDrag.sliceIndex];
+    if (!slice) return;
+    const dx = (event.clientX - mapDrag.startX) * mapDrag.scaleX;
+    const dy = (event.clientY - mapDrag.startY) * mapDrag.scaleY;
+    if (mapDrag.mode === 'move') {
+      slice.dst = [
+        roundMap(clampMap(mapDrag.startDst[0] + dx, -8192, 8192)),
+        roundMap(clampMap(mapDrag.startDst[1] + dy, -8192, 8192)),
+        mapDrag.startDst[2],
+        mapDrag.startDst[3],
+      ];
+    } else {
+      slice.dst = [
+        mapDrag.startDst[0],
+        mapDrag.startDst[1],
+        roundMap(clampMap(mapDrag.startDst[2] + dx, 8, 8192)),
+        roundMap(clampMap(mapDrag.startDst[3] + dy, 8, 8192)),
+      ];
+    }
+  }
+
+  function stopMapDrag() {
+    mapDrag = null;
+    window.removeEventListener('pointermove', onMapPointerMove);
+  }
+
+  $effect(() => {
+    if (panel !== 'mapping' || !project) return;
+    const output = project.outputs?.[project.selected_output];
+    if (!output) {
+      slicePreview = null;
+      return;
+    }
+    const payload = JSON.parse(JSON.stringify(output)) as OutputDto;
+    if (slicePreviewTimer) clearTimeout(slicePreviewTimer);
+    slicePreviewBusy = true;
+    slicePreviewTimer = setTimeout(async () => {
+      const seq = ++slicePreviewSeq;
+      try {
+        const data = await invoke<string | null>('output_preview', { output: payload });
+        if (seq === slicePreviewSeq) {
+          slicePreview = data;
+          slicePreviewBusy = false;
+        }
+      } catch (err) {
+        if (seq === slicePreviewSeq) {
+          slicePreviewBusy = false;
+          showToast(`Vista previa: ${String(err)}`);
+        }
+      }
+    }, 140);
+    return () => {
+      if (slicePreviewTimer) clearTimeout(slicePreviewTimer);
+    };
+  });
 
   function formatSize(bytes: number): string {
     if (!bytes) return '';
@@ -321,7 +729,11 @@
   function isDxvPath(path: string | null | undefined): boolean {
     if (!path) return false;
     const lower = path.toLowerCase();
-    return lower.includes('osvj\\dxv\\') || lower.includes('osvj/dxv/');
+    return (
+      lower.includes('osvj\\dxv\\') ||
+      lower.includes('osvj/dxv/') ||
+      lower.endsWith('_dxv3.mov')
+    );
   }
 
   function pendingNonDxvPaths(): string[] {
@@ -342,18 +754,25 @@
     return [...paths];
   }
 
-  function finishSplash() {
+  async function finishSplash() {
     phase = 'ready';
-    maybeAskConvert();
+    await maybeAskConvert();
   }
 
-  function maybeAskConvert() {
+  async function maybeAskConvert() {
     if (typeof localStorage !== 'undefined' && localStorage.getItem('osvj.skipDxvPrompt') === '1') {
       return;
     }
     const paths = pendingNonDxvPaths();
-    if (paths.length > 0) {
-      convertPrompt = { paths };
+    if (paths.length === 0) return;
+    let missing = paths;
+    try {
+      missing = await invoke<string[]>('dxv_missing', { paths });
+    } catch {
+      // Si falla la comprobación de caché se muestran los candidatos.
+    }
+    if (missing.length > 0) {
+      convertPrompt = { paths: missing };
     }
   }
 
@@ -366,7 +785,7 @@
       }
     }
     preloadPercent = 100;
-    finishSplash();
+    await finishSplash();
   }
 
   function skipPreload() {
@@ -467,7 +886,7 @@
     }
     preloadPercent = 100;
     await wait(240);
-    finishSplash();
+    await finishSplash();
   }
 
   function dismissConvertPrompt(never = false) {
@@ -481,6 +900,7 @@
     const paths = convertPrompt?.paths ?? [];
     convertPrompt = null;
     if (paths.length === 0) return;
+    batchModalHidden = false;
     batchProgress = {
       active: true,
       current: paths[0].split(/[\\/]/).pop() ?? '',
@@ -502,6 +922,7 @@
       batchProgress.done = index + 1;
     }
     batchProgress = null;
+    batchModalHidden = false;
     showToast('Conversión a DXV3 completada');
   }
 
@@ -618,6 +1039,25 @@
               clip ? { name: clip.name, kind: clip.kind, path: clip.path } : null,
             ),
           })),
+          outputs: project.outputs.map((output) => ({
+            name: output.name,
+            width: output.width,
+            height: output.height,
+            test_pattern: output.test_pattern,
+            monitor: output.monitor,
+            slices: output.slices.map((slice) => ({
+              name: slice.name,
+              enabled: slice.enabled,
+              src: [...slice.src],
+              dst: [...slice.dst],
+              opacity: slice.opacity,
+              softness: slice.softness,
+              warp: [...slice.warp],
+              shape: slice.shape,
+              corner: slice.corner,
+            })),
+          })),
+          selected_output: project.selected_output,
         },
       });
       showToast('Proyecto guardado');
@@ -701,10 +1141,19 @@
       boot = data;
       project = data.project;
       settings = data.settings;
+      if (!project.outputs || project.outputs.length === 0) {
+        project.outputs = [
+          makeOutput(1, data.settings.work_size?.[0] || 1280, data.settings.work_size?.[1] || 720),
+        ];
+        project.selected_output = 0;
+      }
       if (data.project.layers[0]?.clips?.[0]) {
         selectCell(0, 0);
       }
       await runPreload();
+      setTimeout(() => {
+        void checkForUpdates(false);
+      }, 1600);
     } catch (err) {
       error = String(err);
       phase = 'ready';
@@ -742,6 +1191,7 @@
         <div class="menu-pop">
           <button onclick={() => { menuOpen = false; openDir(null); }}>Abrir carpeta de medios…</button>
           <button onclick={() => { menuOpen = false; persistProject(); }}>Guardar proyecto</button>
+          <button onclick={() => { menuOpen = false; panel = 'mapping'; }}>Mapeo de salida…</button>
           <button onclick={() => { menuOpen = false; panel = 'convert'; }}>Convertir a DXV3…</button>
           <div class="menu-sep"></div>
           <button onclick={() => { menuOpen = false; panel = 'settings'; }}>Ajustes del programa</button>
@@ -813,6 +1263,10 @@
       <button class="nav-item" class:active={panel === null} onclick={() => (panel = null)} title="Estudio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.studio}</svg>
         <span>Estudio</span>
+      </button>
+      <button class="nav-item" class:active={panel === 'mapping'} onclick={() => (panel = panel === 'mapping' ? null : 'mapping')} title="Mapeo de salida">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.mapping}</svg>
+        <span>Mapeo</span>
       </button>
       <button class="nav-item" class:active={panel === 'convert'} onclick={() => (panel = panel === 'convert' ? null : 'convert')} title="Convertidor DXV3">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.convert}</svg>
@@ -1165,11 +1619,11 @@
         <!-- ================= Paneles deslizantes sobre el estudio ================= -->
         {#if panel}
           <div class="drawer-backdrop" onclick={(e) => { if (e.target === e.currentTarget) panel = null; }}>
-            <aside class="drawer">
+            <aside class="drawer" class:mapping-drawer={panel === 'mapping'}>
               <div class="drawer-head">
                 <div>
-                  <h2>{panel === 'settings' ? 'Ajustes' : 'Convertidor DXV3'}</h2>
-                  <p>{panel === 'settings' ? 'Rendimiento, conversión y rutas del programa.' : 'Convierte vídeos a DXV3 para reproducirlos en GPU sin gastar CPU.'}</p>
+                  <h2>{panel === 'settings' ? 'Ajustes' : panel === 'mapping' ? 'Mapeo de salida' : 'Convertidor DXV3'}</h2>
+                  <p>{panel === 'settings' ? 'Rendimiento, conversión y rutas del programa.' : panel === 'mapping' ? 'Salidas, cortes (slices), perspectiva y formas. Arrastra los cortes sobre el lienzo.' : 'Convierte vídeos a DXV3 para reproducirlos en GPU sin gastar CPU.'}</p>
                 </div>
                 <button class="pill" onclick={() => (panel = null)}>Cerrar</button>
               </div>
@@ -1224,9 +1678,264 @@
                     </div>
                   </div>
 
+                  <div class="panel inner-panel">
+                    <div class="panel-title">Actualizaciones</div>
+                    <div class="meta-list">
+                      <div class="meta-row"><span>Versión instalada</span><b>v{boot?.version ?? '—'}</b></div>
+                      <div class="meta-row">
+                        <span>Estado</span>
+                        <b>
+                          {updateChecking
+                            ? 'Buscando en GitHub…'
+                            : updateAvailable
+                              ? `Nueva versión v${updateAvailable.version}`
+                              : updateError
+                                ? 'No se pudo comprobar'
+                                : 'Al día'}
+                        </b>
+                      </div>
+                    </div>
+                    <div class="actions-row" style="margin-top:10px">
+                      <button class="pill" onclick={() => checkForUpdates(true)} disabled={updateChecking}>
+                        {updateChecking ? 'Buscando…' : 'Buscar actualizaciones'}
+                      </button>
+                      {#if updateAvailable}
+                        <button class="btn-primary small" onclick={openUpdateDownload}>Descargar v{updateAvailable.version}</button>
+                      {/if}
+                      <button class="pill ghost" onclick={openReleasePage}>Abrir GitHub</button>
+                    </div>
+                    <p class="hint">Las versiones nuevas se detectan en github.com/byKarpe/OSVJ usando etiquetas vX.Y.Z y te avisan al arrancar.</p>
+                  </div>
+
                   <div class="actions-row">
                     <button class="btn-primary" onclick={persistSettings}>Guardar ajustes</button>
                   </div>
+                {:else if panel === 'mapping'}
+                  {#if project && activeOutput}
+                    <div class="panel inner-panel map-toolbar">
+                      <div class="map-output-row">
+                        <div class="map-output-tabs">
+                          {#each project.outputs as output, index (index)}
+                            <button
+                              class="map-output-tab"
+                              class:active={project.selected_output === index}
+                              onclick={() => selectOutput(index)}
+                              title={output.name}
+                            >
+                              <b>{output.name || `Salida ${index + 1}`}</b>
+                              <small>{output.width}×{output.height}</small>
+                            </button>
+                          {/each}
+                        </div>
+                        <div class="actions-row">
+                          <button class="pill" onclick={addOutput}>Añadir salida</button>
+                          <button class="pill ghost" onclick={duplicateOutput}>Duplicar</button>
+                          <button class="pill ghost" onclick={removeOutput} disabled={project.outputs.length <= 1}>Quitar</button>
+                        </div>
+                      </div>
+                      <div class="map-output-fields">
+                        <label class="map-field">
+                          <span>Nombre</span>
+                          <input class="map-input wide" bind:value={activeOutput.name} />
+                        </label>
+                        <label class="map-field">
+                          <span>Ancho</span>
+                          <input class="num-input" type="number" min="64" max="7680" step="1" bind:value={activeOutput.width} />
+                        </label>
+                        <label class="map-field">
+                          <span>Alto</span>
+                          <input class="num-input" type="number" min="64" max="7680" step="1" bind:value={activeOutput.height} />
+                        </label>
+                        <label class="map-check">
+                          <input type="checkbox" bind:checked={activeOutput.test_pattern} />
+                          Patrón de prueba
+                        </label>
+                        <span class="hint tight">Los cortes se dibujan en orden; el último tapa al anterior.</span>
+                      </div>
+                    </div>
+
+                    <div class="mapping-layout">
+                      <div class="panel inner-panel map-stage-wrap">
+                        <div class="map-stage-head">
+                          <div>
+                            <div class="panel-title">Lienzo de salida</div>
+                            <p class="hint tight">Arrastra un corte para moverlo; usa el tirador inferior derecho para redimensionar.</p>
+                          </div>
+                          <div class="actions-row">
+                            <span class="chip purple">{activeOutput.slices.length} corte(s)</span>
+                            <span class="chip">{activeOutput.width}×{activeOutput.height}</span>
+                          </div>
+                        </div>
+                        <div class="map-stage">
+                          <div
+                            class="map-canvas"
+                            bind:this={mapCanvasEl}
+                            style={`aspect-ratio: ${Math.max(activeOutput.width, 1)} / ${Math.max(activeOutput.height, 1)}`}
+                          >
+                            {#if slicePreview}
+                              <img src={slicePreview} alt="Vista previa de la salida" draggable="false" />
+                            {:else}
+                              <div class="map-canvas-empty">
+                                {slicePreviewBusy ? 'Renderizando vista previa…' : 'Sin vista previa'}
+                              </div>
+                            {/if}
+                            {#if slicePreviewBusy}
+                              <span class="map-rendering"><span class="spinner tiny"></span> Actualizando…</span>
+                            {/if}
+                            {#each activeOutput.slices as slice, index (index)}
+                              {#if slice.enabled}
+                                <div
+                                  class="map-slice"
+                                  class:selected={selectedSlice === index}
+                                  class:test={activeOutput.test_pattern}
+                                  style={`left:${(slice.dst[0] / Math.max(activeOutput.width, 1)) * 100}%;top:${(slice.dst[1] / Math.max(activeOutput.height, 1)) * 100}%;width:${(slice.dst[2] / Math.max(activeOutput.width, 1)) * 100}%;height:${(slice.dst[3] / Math.max(activeOutput.height, 1)) * 100}%;`}
+                                  onpointerdown={(event) => startMapDrag(event, index, 'move')}
+                                  role="button"
+                                  tabindex="0"
+                                  title={`${slice.name} · ${Math.round(slice.dst[0])},${Math.round(slice.dst[1])} · ${Math.round(slice.dst[2])}×${Math.round(slice.dst[3])}`}
+                                >
+                                  <span class="map-slice-tag">{index + 1}. {slice.name || `Corte ${index + 1}`}</span>
+                                  {#if selectedSlice === index}
+                                    <span
+                                      class="map-resize-handle"
+                                      onpointerdown={(event) => { event.stopPropagation(); startMapDrag(event, index, 'resize'); }}
+                                      title="Redimensionar"
+                                    ></span>
+                                  {/if}
+                                </div>
+                              {/if}
+                            {/each}
+                            {#if activeOutput.slices.filter((slice) => slice.enabled).length === 0}
+                              <div class="map-empty-overlay">Activa o añade un corte</div>
+                            {/if}
+                          </div>
+                        </div>
+                        <div class="map-stage-foot">
+                          <span class="hint tight">Los cortes desactivados no se dibujan en la salida.</span>
+                          <div class="actions-row">
+                            <button class="pill" onclick={() => addSlice(false)}>Añadir corte</button>
+                            <button class="pill" onclick={() => addSlice(true)}>Corte a pantalla completa</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="map-side">
+                        <div class="panel inner-panel map-slices-panel">
+                          <div class="panel-title">Cortes (slices)</div>
+                          <div class="map-slice-list">
+                            {#each activeOutput.slices as slice, index (index)}
+                              <div class="map-slice-row" class:active={selectedSlice === index}>
+                                <button
+                                  class="toggle small"
+                                  class:on={slice.enabled}
+                                  onclick={() => (slice.enabled = !slice.enabled)}
+                                  aria-label="Activar corte"
+                                ></button>
+                                <button class="map-slice-name" onclick={() => (selectedSlice = index)} title={slice.name}>
+                                  <b>{index + 1}. {slice.name || `Corte ${index + 1}`}</b>
+                                  <small>{slice.shape === 'ellipse' ? 'Elipse' : 'Rectángulo'} · {Math.round(slice.dst[2])}×{Math.round(slice.dst[3])}</small>
+                                </button>
+                                <button class="mini-btn danger" onclick={() => removeSlice(index)} title="Eliminar corte">×</button>
+                              </div>
+                            {/each}
+                            {#if activeOutput.slices.length === 0}
+                              <p class="hint">No hay cortes. Añade uno para empezar a mapear.</p>
+                            {/if}
+                          </div>
+                          <div class="actions-row">
+                            <button class="pill ghost" onclick={duplicateSlice} disabled={!activeSlice}>Duplicar corte</button>
+                          </div>
+                        </div>
+
+                        {#if activeSlice}
+                          <div class="panel inner-panel map-inspector">
+                            <div class="map-inspector-head">
+                              <div class="panel-title">Corte {selectedSlice + 1} de {activeOutput.slices.length}</div>
+                              <button class="pill ghost" onclick={() => removeSlice(selectedSlice)}>Eliminar</button>
+                            </div>
+
+                            <div class="map-inspector-grid">
+                              <label class="map-field">
+                                <span>Nombre</span>
+                                <input class="map-input" bind:value={activeSlice.name} />
+                              </label>
+                              <label class="map-check">
+                                <input type="checkbox" bind:checked={activeSlice.enabled} />
+                                Visible
+                              </label>
+                            </div>
+
+                            <div class="map-section-title">Origen (0–1)</div>
+                            <div class="map-grid-4">
+                              <label class="map-num"><span>X</span><input type="number" step="0.005" min="0" max="1" bind:value={activeSlice.src[0]} /></label>
+                              <label class="map-num"><span>Y</span><input type="number" step="0.005" min="0" max="1" bind:value={activeSlice.src[1]} /></label>
+                              <label class="map-num"><span>An</span><input type="number" step="0.005" min="0.01" max="1" bind:value={activeSlice.src[2]} /></label>
+                              <label class="map-num"><span>Al</span><input type="number" step="0.005" min="0.01" max="1" bind:value={activeSlice.src[3]} /></label>
+                            </div>
+
+                            <div class="map-section-title">Destino (píxeles)</div>
+                            <div class="map-grid-4">
+                              <label class="map-num"><span>X</span><input type="number" step="1" min="-8192" max="8192" bind:value={activeSlice.dst[0]} /></label>
+                              <label class="map-num"><span>Y</span><input type="number" step="1" min="-8192" max="8192" bind:value={activeSlice.dst[1]} /></label>
+                              <label class="map-num"><span>An</span><input type="number" step="1" min="8" max="8192" bind:value={activeSlice.dst[2]} /></label>
+                              <label class="map-num"><span>Al</span><input type="number" step="1" min="8" max="8192" bind:value={activeSlice.dst[3]} /></label>
+                            </div>
+
+                            <div class="map-slider-row">
+                              <span>Opacidad</span>
+                              <input type="range" min="0" max="1" step="0.01" bind:value={activeSlice.opacity} />
+                              <b>{Math.round(activeSlice.opacity * 100)}%</b>
+                            </div>
+                            <div class="map-slider-row">
+                              <span>Suavizado</span>
+                              <input type="range" min="0" max="0.5" step="0.01" bind:value={activeSlice.softness} />
+                              <b>{activeSlice.softness.toFixed(2)}</b>
+                            </div>
+
+                            <div class="map-inspector-grid">
+                              <label class="map-field">
+                                <span>Forma</span>
+                                <select class="map-select" bind:value={activeSlice.shape}>
+                                  <option value="rect">Rectángulo</option>
+                                  <option value="ellipse">Elipse</option>
+                                </select>
+                              </label>
+                              {#if activeSlice.shape === 'rect'}
+                                <div class="map-slider-row compact">
+                                  <span>Redondeo</span>
+                                  <input type="range" min="0" max="0.5" step="0.01" bind:value={activeSlice.corner} />
+                                  <b>{activeSlice.corner.toFixed(2)}</b>
+                                </div>
+                              {/if}
+                            </div>
+
+                            <div class="map-section-title">Perspectiva (esquinas)</div>
+                            <div class="map-corners">
+                              {#each warpCorners as corner (corner.offset)}
+                                <div class="map-corner-row">
+                                  <span>{corner.label}</span>
+                                  <input type="number" step="0.002" min="-0.5" max="0.5" bind:value={activeSlice.warp[corner.offset]} title="Desplazamiento X" />
+                                  <input type="number" step="0.002" min="-0.5" max="0.5" bind:value={activeSlice.warp[corner.offset + 1]} title="Desplazamiento Y" />
+                                </div>
+                              {/each}
+                            </div>
+                            <div class="actions-row">
+                              <button class="pill ghost" onclick={() => activeSlice && resetWarp(activeSlice)}>Reiniciar esquinas</button>
+                              <button class="pill ghost" onclick={() => activeSlice && fillSlice(activeSlice)}>Llenar lienzo</button>
+                              <button class="pill ghost" onclick={() => activeSlice && centerSlice(activeSlice)}>Centrar</button>
+                              <button class="pill ghost" onclick={() => activeSlice && fitSlice16x9(activeSlice)}>Cuadrar 16:9</button>
+                            </div>
+                            <p class="hint">Consejo: añade un corte por proyector o pantalla y colócalos en el lienzo. La vista previa usa el mismo motor de mapeo que la salida.</p>
+                          </div>
+                        {/if}
+                      </div>
+                    </div>
+                  {:else}
+                    <div class="empty-state" style="margin: 30px;">
+                      <strong>No hay proyecto cargado</strong>
+                      <span>Guarda o abre un proyecto para editar sus salidas.</span>
+                    </div>
+                  {/if}
                 {:else}
                   <div class="panel inner-panel">
                     <div class="drop-zone">
@@ -1265,6 +1974,11 @@
 
       <footer class="resource-bar">
         <span class="res-status" title={statusLabel}><span class="dot green"></span>{statusLabel}</span>
+        {#if batchProgress?.active}
+          <button class="chip purple" onclick={() => (batchModalHidden = false)} title="Ver progreso de conversión DXV3">
+            DXV3 {batchProgress.done}/{batchProgress.total}
+          </button>
+        {/if}
         <span class="res-spacer"></span>
         <span class="res-item">
           CPU
@@ -1312,7 +2026,7 @@
     </div>
   {/if}
 
-  {#if batchProgress?.active}
+  {#if batchProgress?.active && !batchModalHidden}
     <div class="modal-backdrop">
       <div class="modal-card">
         <div class="spinner"></div>
@@ -1321,7 +2035,39 @@
         <div class="splash-progress">
           <i style={`width:${Math.round((batchProgress.done / Math.max(batchProgress.total, 1)) * 100)}%`}></i>
         </div>
-        <p class="splash-note">Puedes dejar la app trabajando; no cierres la ventana durante la conversión.</p>
+        <p class="splash-note">La conversión sigue en segundo plano si sigues trabajando; el progreso queda en la barra inferior.</p>
+        <div class="modal-actions">
+          <button class="pill" onclick={() => (batchModalHidden = true)}>Seguir trabajando</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if updatePrompt && !convertPrompt && !batchProgress?.active && phase === 'ready'}
+    <div class="modal-backdrop">
+      <div class="modal-card update-card">
+        <div class="modal-icon">↑</div>
+        <h2>Nueva versión disponible</h2>
+        <p>
+          Hay una actualización de OSVJ publicada en GitHub: pasás de la v{boot?.version ?? '—'} a la
+          v{updatePrompt.version}.
+        </p>
+        {#if updatePrompt.notes}
+          <div class="update-notes">{updatePrompt.notes}</div>
+        {/if}
+        <div class="meta-list" style="width:100%">
+          <div class="meta-row"><span>Versión actual</span><b>v{boot?.version ?? '—'}</b></div>
+          <div class="meta-row"><span>Nueva versión</span><b>v{updatePrompt.version}</b></div>
+          {#if updatePrompt.publishedAt}
+            <div class="meta-row"><span>Publicada</span><b>{formatDate(updatePrompt.publishedAt)}</b></div>
+          {/if}
+        </div>
+        <div class="modal-actions">
+          <button class="btn-primary" onclick={openUpdateDownload}>Descargar v{updatePrompt.version}</button>
+          <button class="pill" onclick={() => dismissUpdate(false)}>Más tarde</button>
+          <button class="pill ghost" onclick={() => dismissUpdate(true)}>No avisar de esta versión</button>
+        </div>
+        <p class="hint">Se abrirá la página de descarga de GitHub en tu navegador.</p>
       </div>
     </div>
   {/if}

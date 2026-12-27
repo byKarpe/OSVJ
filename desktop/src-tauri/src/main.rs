@@ -1,11 +1,15 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use osvj_project_model::{BuiltinVisual, Clip, Composition, MediaSource};
+use osvj_project_model::{
+    BuiltinVisual, Clip, Composition, MediaSource, OutputConfig, SliceConfig, SliceShape,
+};
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
 use std::mem::{size_of, zeroed};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::time::UNIX_EPOCH;
 use tauri::State;
 
 struct BackendState {
@@ -61,6 +65,76 @@ fn cache_hash(parts: &[String]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
+}
+
+#[tauri::command]
+async fn output_preview(output: OutputDto) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || output_preview_impl(output))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn output_preview_impl(output: OutputDto) -> Option<String> {
+    let (w, h) = (1280u32, 720u32);
+    let mut data = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 4) as usize;
+            let grid = x % 64 == 0 || y % 64 == 0;
+            let center = (x as i64 - w as i64 / 2).pow(2) + (y as i64 - h as i64 / 2).pow(2) < 3600;
+            let r = (x * 255 / w) as u8;
+            let g = (y * 255 / h) as u8;
+            let b = if grid || center {
+                255
+            } else if (x / 64 + y / 64) % 2 == 0 {
+                150
+            } else {
+                55
+            };
+            data[idx] = if grid || center { 255 } else { r };
+            data[idx + 1] = if grid || center { 255 } else { g };
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+        }
+    }
+    let frame = osvj_render_graph::Frame::from_rgba(w, h, data)?;
+    let config = output_from_dto(&output, None);
+    let canvas = osvj_output_mapping::render_output(&frame, &config);
+    let image = image::RgbaImage::from_raw(canvas.width, canvas.height, canvas.data)?;
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(format!("data:image/png;base64,{}", bytes_to_base64(&png)))
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let allowed = url
+        .strip_prefix("https://github.com/byKarpe/OSVJ")
+        .is_some_and(|rest| {
+            rest.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))
+        });
+    if !allowed {
+        return Err("URL no permitida".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -205,6 +279,29 @@ struct ProjectMediaDto {
     path: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct SliceDto {
+    name: String,
+    enabled: bool,
+    src: [f32; 4],
+    dst: [f32; 4],
+    opacity: f32,
+    softness: f32,
+    warp: [f32; 8],
+    shape: String,
+    corner: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct OutputDto {
+    name: String,
+    width: u32,
+    height: u32,
+    test_pattern: bool,
+    monitor: Option<usize>,
+    slices: Vec<SliceDto>,
+}
+
 #[derive(Serialize, Clone)]
 struct ProjectDto {
     name: String,
@@ -214,6 +311,8 @@ struct ProjectDto {
     columns: usize,
     layers: Vec<LayerDto>,
     media: Vec<ProjectMediaDto>,
+    outputs: Vec<OutputDto>,
+    selected_output: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -273,6 +372,8 @@ struct ProjectPayload {
     crossfader: f32,
     master_opacity: f32,
     layers: Vec<LayerPayload>,
+    outputs: Vec<OutputDto>,
+    selected_output: usize,
 }
 
 #[derive(Deserialize, Clone)]
@@ -321,6 +422,64 @@ fn clip_dto(clip: Option<&Clip>) -> Option<ClipDto> {
     })
 }
 
+fn slice_dto(slice: &SliceConfig) -> SliceDto {
+    SliceDto {
+        name: slice.name.clone(),
+        enabled: slice.enabled,
+        src: slice.src,
+        dst: slice.dst,
+        opacity: slice.opacity,
+        softness: slice.softness,
+        warp: slice.warp,
+        shape: match slice.shape {
+            SliceShape::Rect => "rect".to_owned(),
+            SliceShape::Ellipse => "ellipse".to_owned(),
+        },
+        corner: slice.corner,
+    }
+}
+
+fn slice_from_dto(dto: &SliceDto) -> SliceConfig {
+    SliceConfig {
+        name: dto.name.clone(),
+        enabled: dto.enabled,
+        src: dto.src,
+        dst: dto.dst,
+        opacity: dto.opacity,
+        softness: dto.softness,
+        warp: dto.warp,
+        shape: if dto.shape == "ellipse" {
+            SliceShape::Ellipse
+        } else {
+            SliceShape::Rect
+        },
+        corner: dto.corner,
+    }
+}
+
+fn output_dto(output: &OutputConfig) -> OutputDto {
+    OutputDto {
+        name: output.name.clone(),
+        width: output.width,
+        height: output.height,
+        test_pattern: output.test_pattern,
+        monitor: output.monitor,
+        slices: output.slices.iter().map(slice_dto).collect(),
+    }
+}
+
+fn output_from_dto(dto: &OutputDto, previous: Option<&OutputConfig>) -> OutputConfig {
+    OutputConfig {
+        name: dto.name.clone(),
+        width: dto.width.max(1),
+        height: dto.height.max(1),
+        test_pattern: dto.test_pattern,
+        slices: dto.slices.iter().map(slice_from_dto).collect(),
+        effect: previous.and_then(|old| old.effect.clone()),
+        monitor: dto.monitor,
+    }
+}
+
 fn project_dto(comp: &Composition) -> ProjectDto {
     ProjectDto {
         name: comp.name.clone(),
@@ -347,6 +506,10 @@ fn project_dto(comp: &Composition) -> ProjectDto {
                 path: source_path(&entry.source),
             })
             .collect(),
+        outputs: comp.outputs.iter().map(output_dto).collect(),
+        selected_output: comp
+            .selected_output
+            .min(comp.outputs.len().saturating_sub(1)),
     }
 }
 
@@ -502,14 +665,12 @@ fn list_media_impl(dir: Option<String>) -> Result<ListingDto, String> {
         .filter(|d| !d.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(default_dir);
-    let entries = std::fs::read_dir(&path).map_err(|err| format!("No se pudo abrir {}: {err}", path.display()))?;
+    let entries = std::fs::read_dir(&path)
+        .map_err(|err| format!("No se pudo abrir {}: {err}", path.display()))?;
     let mut items = Vec::new();
     for entry in entries.flatten() {
         let entry_path = entry.path();
-        let name = entry
-            .file_name()
-            .to_string_lossy()
-            .into_owned();
+        let name = entry.file_name().to_string_lossy().into_owned();
         if entry_path.is_dir() {
             items.push(MediaItemDto {
                 path: entry_path.display().to_string(),
@@ -635,6 +796,16 @@ fn save_project(state: State<'_, BackendState>, project: ProjectPayload) -> Resu
     comp.bpm = project.bpm;
     comp.crossfader = project.crossfader;
     comp.master_opacity = project.master_opacity;
+    let previous_outputs = comp.outputs.clone();
+    comp.outputs = project
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(index, output)| output_from_dto(output, previous_outputs.get(index)))
+        .collect();
+    comp.selected_output = project
+        .selected_output
+        .min(comp.outputs.len().saturating_sub(1));
     for (li, layer_payload) in project.layers.iter().enumerate() {
         if let Some(layer) = comp.layers.get_mut(li) {
             layer.name = layer_payload.name.clone();
@@ -650,10 +821,22 @@ fn save_project(state: State<'_, BackendState>, project: ProjectPayload) -> Resu
                                     .find(|kind| kind.label() == dto.name)
                                     .copied()
                                     .map(MediaSource::Builtin),
-                                "image" => dto.path.as_ref().map(|p| MediaSource::Image(PathBuf::from(p))),
-                                "animated" => dto.path.as_ref().map(|p| MediaSource::Animated(PathBuf::from(p))),
-                                "video" => dto.path.as_ref().map(|p| MediaSource::Video(PathBuf::from(p))),
-                                "audio" => dto.path.as_ref().map(|p| MediaSource::Audio(PathBuf::from(p))),
+                                "image" => dto
+                                    .path
+                                    .as_ref()
+                                    .map(|p| MediaSource::Image(PathBuf::from(p))),
+                                "animated" => dto
+                                    .path
+                                    .as_ref()
+                                    .map(|p| MediaSource::Animated(PathBuf::from(p))),
+                                "video" => dto
+                                    .path
+                                    .as_ref()
+                                    .map(|p| MediaSource::Video(PathBuf::from(p))),
+                                "audio" => dto
+                                    .path
+                                    .as_ref()
+                                    .map(|p| MediaSource::Audio(PathBuf::from(p))),
                                 _ => None,
                             };
                             source.map(|source| {
@@ -682,25 +865,126 @@ fn save_settings(settings: SettingsPayload) -> Result<(), String> {
         value = serde_json::json!({});
     }
     if let Some(object) = value.as_object_mut() {
-        object.insert("work_size".to_owned(), serde_json::json!(settings.work_size));
-        object.insert("target_fps".to_owned(), serde_json::json!(settings.target_fps));
+        object.insert(
+            "work_size".to_owned(),
+            serde_json::json!(settings.work_size),
+        );
+        object.insert(
+            "target_fps".to_owned(),
+            serde_json::json!(settings.target_fps),
+        );
         object.insert("auto_dxv".to_owned(), serde_json::json!(settings.auto_dxv));
-        object.insert("dxv_height".to_owned(), serde_json::json!(settings.dxv_height));
+        object.insert(
+            "dxv_height".to_owned(),
+            serde_json::json!(settings.dxv_height),
+        );
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&value).map_err(|err| err.to_string())?)
-        .map_err(|err| err.to_string())
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&value).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| err.to_string())
+}
+
+/// Ruta en la caché DXV de OSVJ para un vídeo de origen.
+///
+/// Incluye un hash de la ruta, tamaño y fecha de modificación: si el original
+/// cambia se invalida sola y dos vídeos con el mismo nombre no chocan.
+fn converted_dxv_path(input: &Path) -> PathBuf {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    input.to_string_lossy().hash(&mut hasher);
+    if let Ok(meta) = input.metadata() {
+        meta.len().hash(&mut hasher);
+        if let Ok(modified) = meta.modified()
+            && let Ok(age) = modified.duration_since(UNIX_EPOCH)
+        {
+            age.as_secs().hash(&mut hasher);
+        }
+    }
+    let hash = hasher.finish();
+    let stem: String = input
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "video".to_owned())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    let stem = if stem.is_empty() {
+        "video".to_owned()
+    } else {
+        stem
+    };
+    osvj_diagnostics::data_dir()
+        .join("dxv")
+        .join(format!("{stem}-{hash:016x}.mov"))
+}
+
+fn cached_dxv_fresh(input: &Path, output: &Path) -> bool {
+    let Ok(out_meta) = output.metadata() else {
+        return false;
+    };
+    if !out_meta.is_file() || out_meta.len() <= 12 {
+        return false;
+    }
+    match (
+        input.metadata().and_then(|meta| meta.modified()),
+        out_meta.modified(),
+    ) {
+        (Ok(input_time), Ok(output_time)) => output_time >= input_time,
+        _ => true,
+    }
+}
+
+fn is_dxv_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mov"))
+        && osvj_dxv::MovVideo::open(path).is_ok_and(|video| video.is_dxv())
+}
+
+#[tauri::command]
+async fn dxv_missing(paths: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|path| {
+                let input = Path::new(path);
+                input.is_file()
+                    && !is_dxv_video(input)
+                    && !cached_dxv_fresh(input, &converted_dxv_path(input))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
 async fn convert_video(path: String, target_height: u32) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ffmpeg = osvj_video_io::ffmpeg_path()
-            .ok_or_else(|| "ffmpeg no encontrado".to_owned())?;
+        let ffmpeg =
+            osvj_video_io::ffmpeg_path().ok_or_else(|| "ffmpeg no encontrado".to_owned())?;
         let input = PathBuf::from(&path);
         if !input.is_file() {
             return Err("El archivo no existe".to_owned());
         }
-        let output = osvj_dxv::suggested_output(&input);
+        if is_dxv_video(&input) {
+            return Ok(format!("{} - ya es DXV3", input.display()));
+        }
+        let output = converted_dxv_path(&input);
+        if let Some(parent) = output.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        if cached_dxv_fresh(&input, &output) {
+            return Ok(format!("{} - DXV3 en caché", output.display()));
+        }
         let cancel = AtomicBool::new(false);
         let target = (target_height > 0).then_some((16_384, target_height.max(180)));
         osvj_dxv::convert_resized(
@@ -741,9 +1025,12 @@ fn main() {
             pick_video,
             thumbnail,
             prepare_engine_cache,
+            output_preview,
+            open_external,
             resource_usage,
             save_project,
             save_settings,
+            dxv_missing,
             convert_video
         ])
         .run(tauri::generate_context!())

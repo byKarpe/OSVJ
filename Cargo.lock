@@ -2696,6 +2696,7 @@ name = "osvj-dxv"
 version = "0.7.0"
 dependencies = [
  "log",
+ "rayon",
 ]
 
 [[package]]
