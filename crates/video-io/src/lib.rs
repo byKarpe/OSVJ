@@ -13,6 +13,8 @@
 //!   fotogramas viejos en lugar de acumular memoria.
 //! - Al soltar el stream se mata el proceso hijo.
 
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -24,6 +26,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dxv::CompressedFrame;
+
+/// SHA-256 del `ffmpeg.exe` incluido en las releases de OSVJ (9.1 essentials x64).
+pub const BUNDLED_FFMPEG_SHA256: &str =
+    "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
 
 /// Evento producido por el decodificador.
 #[derive(Debug)]
@@ -151,45 +157,128 @@ impl Drop for VideoStream {
     }
 }
 
-/// Ruta de `ffmpeg` si está disponible.
+fn sha256_file(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Some(hex)
+}
+
+fn verified_bundled(path: &Path) -> bool {
+    path.is_file() && sha256_file(path).is_some_and(|hash| hash == BUNDLED_FFMPEG_SHA256)
+}
+
+fn allow_custom_ffmpeg() -> bool {
+    std::env::var("OSVJ_ALLOW_CUSTOM_FFMPEG").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+/// Extrae un `ffmpeg.bin` incluido a la carpeta de datos como `ffmpeg.exe`,
+/// verificando siempre su SHA-256 antes de ejecutarlo.
+fn unpack_bundled_ffmpeg(bundled: &Path) -> Option<PathBuf> {
+    if !verified_bundled(bundled) {
+        log::warn!(
+            "ffmpeg: se ignora {} porque su SHA-256 no coincide con el binario incluido",
+            bundled.display()
+        );
+        return None;
+    }
+    let dir = diagnostics::data_dir().join("ffmpeg");
+    let dest = dir.join("ffmpeg.exe");
+    if verified_bundled(&dest) {
+        return Some(dest);
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::copy(bundled, &dest).ok()?;
+    if verified_bundled(&dest) {
+        Some(dest)
+    } else {
+        let _ = std::fs::remove_file(&dest);
+        None
+    }
+}
+
+/// Ruta de `ffmpeg` si está disponible y verificada.
+///
+/// El `ffmpeg.exe` incluido se valida contra [`BUNDLED_FFMPEG_SHA256`] antes de
+/// ejecutarse. Para usar un build propio hay que definir `OSVJ_FFMPEG` y
+/// `OSVJ_ALLOW_CUSTOM_FFMPEG=1` de forma explícita.
 #[must_use]
 pub fn ffmpeg_path() -> Option<PathBuf> {
     static CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
+            let custom_allowed = allow_custom_ffmpeg();
             for variable in ["OSVJ_FFMPEG", "OSVJ_FFMPEG_PATH"] {
                 if let Some(path) = std::env::var_os(variable).map(PathBuf::from)
                     && path.is_file()
                 {
-                    return Some(path);
+                    if custom_allowed || verified_bundled(&path) {
+                        return Some(path);
+                    }
+                    log::warn!(
+                        "ffmpeg: se ignora {variable} porque no coincide con el SHA-256 incluido; definí OSVJ_ALLOW_CUSTOM_FFMPEG=1 para usar uno propio"
+                    );
                 }
+            }
+            let data_exe = diagnostics::data_dir().join("ffmpeg").join("ffmpeg.exe");
+            if verified_bundled(&data_exe) {
+                return Some(data_exe);
             }
             if let Ok(exe) = std::env::current_exe()
                 && let Some(dir) = exe.parent()
             {
                 for candidate in [
-                    dir.join("ffmpeg.exe"),
+                    dir.join("ffmpeg").join("ffmpeg.bin"),
+                    dir.join("ffmpeg.bin"),
+                ] {
+                    if candidate.is_file()
+                        && let Some(unpacked) = unpack_bundled_ffmpeg(&candidate)
+                    {
+                        return Some(unpacked);
+                    }
+                }
+                for candidate in [
                     dir.join("ffmpeg").join("ffmpeg.exe"),
+                    dir.join("ffmpeg.exe"),
                     dir.join("bin").join("ffmpeg.exe"),
                 ] {
-                    if candidate.is_file() {
+                    if verified_bundled(&candidate) {
                         return Some(candidate);
                     }
                 }
             }
-            let data_candidate = diagnostics::data_dir().join("ffmpeg").join("ffmpeg.exe");
-            if data_candidate.is_file() {
-                return Some(data_candidate);
+            let data_bin = diagnostics::data_dir().join("ffmpeg").join("ffmpeg.bin");
+            if data_bin.is_file()
+                && let Some(unpacked) = unpack_bundled_ffmpeg(&data_bin)
+            {
+                return Some(unpacked);
             }
             if let Some(paths) = std::env::var_os("PATH") {
                 for dir in std::env::split_paths(&paths) {
-                    let candidate = dir.join("ffmpeg.exe");
-                    if candidate.is_file() {
-                        return Some(candidate);
-                    }
-                    let candidate = dir.join("ffmpeg");
-                    if candidate.is_file() {
-                        return Some(candidate);
+                    for candidate in [dir.join("ffmpeg.exe"), dir.join("ffmpeg")] {
+                        if !candidate.is_file() {
+                            continue;
+                        }
+                        if custom_allowed || verified_bundled(&candidate) {
+                            return Some(candidate);
+                        }
                     }
                 }
             }

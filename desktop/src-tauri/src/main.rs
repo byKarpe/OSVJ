@@ -13,10 +13,145 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 struct BackendState {
     comp: Mutex<Composition>,
+}
+
+/// Raíces de medios autorizadas por el usuario.
+///
+/// Solo se pueden listar, previsualizar o convertir archivos dentro de la
+/// carpeta personal o de carpetas elegidas explícitamente con el selector
+/// nativo. Las rutas se canonizan antes de comparar para evitar `..` y enlaces.
+#[derive(Default)]
+struct MediaRoots {
+    roots: Mutex<Vec<PathBuf>>,
+}
+
+fn friendly_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if let Some(unc) = rest.strip_prefix("UNC\\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else {
+            PathBuf::from(rest)
+        }
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn canonical_dir(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok().filter(|p| p.is_dir())
+}
+
+fn home_root() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .and_then(|path| canonical_dir(&path))
+}
+
+impl MediaRoots {
+    fn new() -> Self {
+        let mut roots = Vec::new();
+        if let Some(home) = home_root() {
+            roots.push(home);
+        }
+        if let Some(list) = read_settings_value()
+            .get("allowed_media_roots")
+            .and_then(serde_json::Value::as_array)
+        {
+            roots.extend(
+                list.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(PathBuf::from)
+                    .filter_map(|path| canonical_dir(&path)),
+            );
+        }
+        roots.sort();
+        roots.dedup();
+        Self {
+            roots: Mutex::new(roots),
+        }
+    }
+
+    fn persist(roots: &[PathBuf]) {
+        let home = home_root();
+        let list: Vec<String> = roots
+            .iter()
+            .filter(|root| home.as_ref() != Some(*root))
+            .map(|root| friendly_path(root).display().to_string())
+            .collect();
+        let path = osvj_diagnostics::settings_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut value = read_settings_value();
+        if !value.is_object() {
+            value = serde_json::json!({});
+        }
+        if let Some(object) = value.as_object_mut() {
+            object.insert("allowed_media_roots".to_owned(), serde_json::json!(list));
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&value) {
+            let _ = std::fs::write(&path, text);
+        }
+    }
+
+    fn grant(&self, path: &Path) -> Result<PathBuf, String> {
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|err| format!("No se pudo autorizar {}: {err}", path.display()))?;
+        let dir = if canonical.is_dir() {
+            canonical.clone()
+        } else {
+            canonical
+                .parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| "La ruta no tiene una carpeta válida".to_owned())?
+        };
+        {
+            let mut roots = self
+                .roots
+                .lock()
+                .map_err(|_| "Carpetas permitidas bloqueadas".to_owned())?;
+            if !roots.iter().any(|root| dir.starts_with(root)) {
+                roots.push(dir);
+                Self::persist(&roots);
+            }
+        }
+        Ok(friendly_path(&canonical))
+    }
+
+    fn ensure(&self, path: &Path) -> Result<PathBuf, String> {
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|err| format!("Ruta no accesible {}: {err}", path.display()))?;
+        let allowed = {
+            let roots = self
+                .roots
+                .lock()
+                .map_err(|_| "Carpetas permitidas bloqueadas".to_owned())?;
+            roots.iter().any(|root| canonical.starts_with(root))
+        };
+        if allowed {
+            Ok(canonical)
+        } else {
+            Err(format!(
+                "Ruta fuera de las carpetas permitidas: {}. Usa «Elegir carpeta» para autorizarla.",
+                friendly_path(&canonical).display()
+            ))
+        }
+    }
+
+    fn root_for(&self, canonical: &Path) -> Option<PathBuf> {
+        let roots = self.roots.lock().ok()?;
+        roots
+            .iter()
+            .filter(|root| canonical.starts_with(root))
+            .min_by_key(|root| root.components().count())
+            .cloned()
+    }
 }
 
 #[derive(Default)]
@@ -843,9 +978,12 @@ fn default_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn crumbs_for(dir: &Path) -> Vec<CrumbDto> {
+fn crumbs_for(dir: &Path, root: &Path) -> Vec<CrumbDto> {
     let mut crumbs = Vec::new();
-    for ancestor in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
+    for ancestor in dir.ancestors() {
+        if !ancestor.starts_with(root) {
+            break;
+        }
         let name = ancestor
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -854,22 +992,46 @@ fn crumbs_for(dir: &Path) -> Vec<CrumbDto> {
             name,
             path: ancestor.display().to_string(),
         });
+        if ancestor == root {
+            break;
+        }
     }
+    crumbs.reverse();
     crumbs
 }
 
 #[tauri::command]
-async fn list_media(dir: Option<String>) -> Result<ListingDto, String> {
-    tauri::async_runtime::spawn_blocking(move || list_media_impl(dir))
+async fn list_media(app: AppHandle, dir: Option<String>) -> Result<ListingDto, String> {
+    let requested = dir.filter(|d| !d.trim().is_empty());
+    let implicit = requested.is_none();
+    let wanted = requested.map(PathBuf::from).unwrap_or_else(default_dir);
+    let (path, root) = {
+        let roots = app.state::<MediaRoots>();
+        let canonical = match roots.ensure(&wanted) {
+            Ok(path) => path,
+            Err(_) if implicit => {
+                let home =
+                    home_root().ok_or_else(|| "No se encontró la carpeta personal".to_owned())?;
+                roots.ensure(&home)?
+            }
+            Err(err) => return Err(err),
+        };
+        let canonical_root = roots
+            .root_for(&canonical)
+            .unwrap_or_else(|| canonical.clone());
+        (friendly_path(&canonical), friendly_path(&canonical_root))
+    };
+    if !path.is_dir() {
+        return Err(format!("No es una carpeta: {}", path.display()));
+    }
+    let _ = app.asset_protocol_scope().allow_directory(&path, true);
+    let root_for_task = root;
+    tauri::async_runtime::spawn_blocking(move || list_media_impl(path, root_for_task))
         .await
         .map_err(|err| err.to_string())?
 }
 
-fn list_media_impl(dir: Option<String>) -> Result<ListingDto, String> {
-    let path = dir
-        .filter(|d| !d.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_dir);
+fn list_media_impl(path: PathBuf, root: PathBuf) -> Result<ListingDto, String> {
     let entries = std::fs::read_dir(&path)
         .map_err(|err| format!("No se pudo abrir {}: {err}", path.display()))?;
     let mut items = Vec::new();
@@ -901,27 +1063,32 @@ fn list_media_impl(dir: Option<String>) -> Result<ListingDto, String> {
     });
     Ok(ListingDto {
         dir: path.display().to_string(),
-        parent: path.parent().map(|p| p.display().to_string()),
-        crumbs: crumbs_for(&path),
+        parent: (path != root)
+            .then(|| path.parent().map(|p| p.display().to_string()))
+            .flatten(),
+        crumbs: crumbs_for(&path, &root),
         items,
     })
 }
 
 #[tauri::command]
-async fn pick_folder() -> Option<String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn pick_folder(app: AppHandle) -> Option<String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
             .pick_folder()
             .map(|path| path.display().to_string())
     })
     .await
     .ok()
-    .flatten()
+    .flatten()?;
+    let granted = app.state::<MediaRoots>().grant(Path::new(&picked)).ok()?;
+    let _ = app.asset_protocol_scope().allow_directory(&granted, true);
+    Some(granted.display().to_string())
 }
 
 #[tauri::command]
-async fn pick_video() -> Option<String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn pick_video(app: AppHandle) -> Option<String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
             .add_filter(
                 "Vídeo",
@@ -934,15 +1101,20 @@ async fn pick_video() -> Option<String> {
     })
     .await
     .ok()
-    .flatten()
+    .flatten()?;
+    let granted = app.state::<MediaRoots>().grant(Path::new(&picked)).ok()?;
+    let _ = app.asset_protocol_scope().allow_file(&granted);
+    Some(granted.display().to_string())
 }
 
 #[tauri::command]
-async fn thumbnail(path: String) -> Option<ThumbResult> {
-    tauri::async_runtime::spawn_blocking(move || thumbnail_impl(path))
+async fn thumbnail(app: AppHandle, path: String) -> Result<Option<ThumbResult>, String> {
+    let safe = friendly_path(&app.state::<MediaRoots>().ensure(Path::new(&path))?);
+    let _ = app.asset_protocol_scope().allow_file(&safe);
+    let resolved = safe.display().to_string();
+    tauri::async_runtime::spawn_blocking(move || thumbnail_impl(resolved))
         .await
-        .ok()
-        .flatten()
+        .map_err(|err| err.to_string())
 }
 
 fn thumbnail_impl(path: String) -> Option<ThumbResult> {
@@ -1155,16 +1327,24 @@ fn is_dxv_video(path: &Path) -> bool {
 }
 
 #[tauri::command]
-async fn dxv_missing(paths: Vec<String>) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn dxv_missing(app: AppHandle, paths: Vec<String>) -> Vec<String> {
+    let allowed: Vec<PathBuf> = {
+        let roots = app.state::<MediaRoots>();
         paths
+            .iter()
+            .filter_map(|path| roots.ensure(Path::new(path)).ok())
+            .map(|path| friendly_path(&path))
+            .collect()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        allowed
             .into_iter()
-            .filter(|path| {
-                let input = Path::new(path);
+            .filter(|input| {
                 input.is_file()
                     && !is_dxv_video(input)
                     && !cached_dxv_fresh(input, &converted_dxv_path(input))
             })
+            .map(|path| path.display().to_string())
             .collect()
     })
     .await
@@ -1172,13 +1352,27 @@ async fn dxv_missing(paths: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
-async fn convert_video(path: String, target_height: u32) -> Result<String, String> {
+async fn convert_video(app: AppHandle, path: String, target_height: u32) -> Result<String, String> {
+    let safe = friendly_path(&app.state::<MediaRoots>().ensure(Path::new(&path))?);
+    let target_height = target_height.clamp(180, 4320);
     tauri::async_runtime::spawn_blocking(move || {
         let ffmpeg =
             osvj_video_io::ffmpeg_path().ok_or_else(|| "ffmpeg no encontrado".to_owned())?;
-        let input = PathBuf::from(&path);
+        let input = safe;
         if !input.is_file() {
             return Err("El archivo no existe".to_owned());
+        }
+        let allowed_video = input
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" | "wmv" | "mxf" | "mts"
+                )
+            });
+        if !allowed_video {
+            return Err("El archivo no es un vídeo admitido".to_owned());
         }
         if is_dxv_video(&input) {
             return Ok(format!("{} - ya es DXV3", input.display()));
@@ -1191,7 +1385,7 @@ async fn convert_video(path: String, target_height: u32) -> Result<String, Strin
             return Ok(format!("{} - DXV3 en caché", output.display()));
         }
         let cancel = AtomicBool::new(false);
-        let target = (target_height > 0).then_some((16_384, target_height.max(180)));
+        let target = Some((16_384, target_height));
         osvj_dxv::convert_resized(
             &ffmpeg,
             &input,
@@ -1350,6 +1544,27 @@ fn lightshow_add_profile(
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stdout(),
+            "OpenSource VJ {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stdout(),
+            "OpenSource VJ {}\n\n\
+             Uso:\n  OSVJ.exe [proyecto.osvj]\n  OSVJ.exe --version\n  OSVJ.exe --help\n\n\
+             Interfaz Tauri + Svelte sobre el motor Rust de OSVJ.",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
     let comp = osvj_project_format::load_autosave().unwrap_or_else(Composition::demo);
     let lightshow_path = osvj_diagnostics::data_dir().join("lightshow.json");
     let lightshow = Arc::new(Mutex::new(LightShowController::load_or_default(
@@ -1372,7 +1587,17 @@ fn main() {
             comp: Mutex::new(comp),
         })
         .manage(ResourcesState::default())
+        .manage(MediaRoots::new())
         .manage(LightShowHandle(lightshow))
+        .setup(|app| {
+            let scope = app.asset_protocol_scope();
+            if let Ok(roots) = app.state::<MediaRoots>().roots.lock() {
+                for root in roots.iter() {
+                    let _ = scope.allow_directory(friendly_path(root), true);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             list_media,

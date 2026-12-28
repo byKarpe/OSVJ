@@ -42,9 +42,11 @@ CC aprendido coincide con uno del mapa fijo, gana la asociación aprendida.
 
 ## OSC
 
-OSC escucha por **UDP** en el puerto indicado (7000 por defecto). El servidor se
-inicia y se detiene con el botón **Iniciar OSC / Detener OSC**; el puerto se puede
-cambiar sin reiniciar el programa.
+OSC escucha por **UDP** en `127.0.0.1` (solo local) y en el puerto indicado
+(7000 por defecto). El servidor se inicia y se detiene con el botón
+**Iniciar OSC / Detener OSC**; el puerto se puede cambiar sin reiniciar el
+programa. Para aceptar control desde otros equipos de la red hay que definir
+`OSVJ_OSC_BIND=0.0.0.0` (o una IP local concreta) de forma explícita.
 
 Direcciones (el primer argumento puede ser `int` o `float`):
 
@@ -100,8 +102,9 @@ no hay salidas) a la carpeta de grabaciones:
 - La carpeta por defecto es `grabaciones` dentro de la carpeta de datos
   (`%LOCALAPPDATA%\OSVJ\grabaciones`).
 - El nombre es `osvj-AAAAMMDD-HHMMSS.mp4`.
-- OSVJ incluye `ffmpeg/ffmpeg.exe` junto al ejecutable; también se acepta un
-  `ffmpeg` en el `PATH` o la variable `OSVJ_FFMPEG`.
+- `ffmpeg` es externo y opcional: coloca el binario verificado en
+  `%LOCALAPPDATA%\OSVJ\ffmpeg\ffmpeg.exe` o usa `OSVJ_FFMPEG` junto con
+  `OSVJ_ALLOW_CUSTOM_FFMPEG=1`. Consulta `packaging/AVISO-ffmpeg.txt`.
 
 La grabación mantiene la duración real: si el render baja de los FPS configurados
 repite el último frame, y si va por encima descarta los frames sobrantes.

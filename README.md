@@ -6,6 +6,7 @@
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/osvj/)
 
 Proyecto independiente: no contiene código, activos ni formatos de terceros y no busca compatibilidad binaria con ningún producto comercial.
 
@@ -19,10 +20,10 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 | --- | --- | --- |
 | Interfaz | Tauri 2 + Svelte 5 + TypeScript | eframe / egui |
 | Estilo | Glass oscuro índigo/violeta, animaciones, splash | Tema Mac Seamless |
-| Estado | **v0.10 · base moderna en migración activa** | **v0.7 · motor completo** |
+| Estado | **v0.11 · base moderna en migración activa** | **v0.7 · motor completo** |
 | Sesión VJ | Biblioteca, monitores, lanzador 8 columnas × 4 capas, “Ahora sonando”, inspector | Composición GPU, audio, efectos, salidas, grabación, MIDI/OSC/DMX |
 
-### Novedades de la interfaz v0.10
+### Novedades de la interfaz v0.11
 
 - **Selector de modo tras el splash:** al terminar la precarga la app pregunta si entrar en **Modo Estudio** (video, mapeo, DXV3) o **Modo LightShow** (consola DMX en vivo). Se puede cambiar de modo desde la barra superior o el menú.
 - **Modo LightShow (primera versión):**
@@ -45,7 +46,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Ajustes y convertidor** como paneles deslizantes de cristal integrados en el estudio, sin ventanas aparte.
 - **Backend Rust real:** el frontend consume los crates `project-model`, `project-format`, `media-library`, `video-io`, `dxv`, `output-mapping`, `render-graph` y `diagnostics` mediante comandos Tauri tipados y tareas en segundo plano (`spawn_blocking`).
 
-> La interfaz v0.10 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
+> La interfaz v0.11 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
 
 ## Motor y funcionalidades (OSVJ Clásico v0.7)
 
@@ -57,7 +58,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Control en directo:** MIDI con MIDI learn, OSC por UDP y Art-Net/DMX.
 - **Proyecto:** formato `.osvj` versionado, guardado atómico, autosave y `OSVJ.exe --selftest`.
 
-## Empezar con la nueva interfaz (v0.10)
+## Empezar con la nueva interfaz (v0.11)
 
 Requisitos: **Node.js 20+**, **Rust 1.85+** (el repo fija `1.100.0` en `rust-toolchain.toml`) y **WebView2** (incluido en Windows 11).
 
@@ -102,7 +103,7 @@ cargo build --release -p osvj-app-shell
 Copy-Item target\release\OSVJ.exe dist\OSVJ.exe
 ```
 
-`ffmpeg` se busca en `OSVJ_FFMPEG`, junto al ejecutable, en `dist\ffmpeg` o en `PATH`.
+`ffmpeg` es opcional y no se incluye en las releases: `packaging/AVISO-ffmpeg.txt` documenta el build recomendado, su origen y su SHA-256. OSVJ solo ejecuta un `ffmpeg` cuyo SHA-256 coincida (por ejemplo en `%LOCALAPPDATA%\OSVJ\ffmpeg\ffmpeg.exe`); para usar otro build hay que definir `OSVJ_FFMPEG` y `OSVJ_ALLOW_CUSTOM_FFMPEG=1`. Las rutas de medios se limitan a la carpeta personal y a las carpetas autorizadas con el selector nativo.
 
 ## Estructura del repositorio
 

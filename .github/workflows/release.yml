@@ -1,0 +1,73 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: build, attest y publicar release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Compilar interfaz Tauri
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build --no-bundle -- --locked
+
+      - name: Compilar OSVJ Clásico
+        run: cargo build --release --locked -p osvj-app-shell
+
+      - name: Empaquetar ZIP portable
+        id: package
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          $folder = "OSVJ-$version-win64"
+          $zip = "OSVJ-$version-win64.zip"
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          Copy-Item "desktop\src-tauri\target\release\osvj-desktop.exe" "$folder\OSVJ.exe"
+          Copy-Item "target\release\OSVJ.exe" "$folder\OSVJ-Clasico.exe"
+          Copy-Item "packaging\LEEME.txt" "$folder\LEEME.txt" -Force
+          Copy-Item "packaging\AVISO-ffmpeg.txt" "$folder\AVISO-ffmpeg.txt" -Force
+          Copy-Item "LICENSE" "$folder\LICENSE"
+          Compress-Archive -Path "$folder\*" -DestinationPath $zip -Force
+          "zip=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ steps.package.outputs.zip }}
+
+      - name: Publicar release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: ${{ steps.package.outputs.zip }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false

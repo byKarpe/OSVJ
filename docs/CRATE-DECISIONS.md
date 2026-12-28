@@ -54,12 +54,13 @@ decidirán. La lista de `roadmap` §4 se trata aquí como hipótesis, no como de
 
 **FFmpeg (decisión sensible).** Se adopta como **proceso externo**, nunca enlazado: `video-io` y
 `recording` lo ejecutan por tubería y el usuario puede sustituirlo (variable `OSVJ_FFMPEG`).
-La v0.3 incluye el build estático `9.1-essentials_build` de gyan.dev, que es **GPL v3** porque
-añade `libx264` para grabar H.264. Al distribuirse como ejecutable separado no contamina el
-binario de OSVJ, pero se acompaña del texto de licencia (`dist/ffmpeg/LICENSE-GPLv3.txt`), el
-aviso (`dist/ffmpeg/AVISO.txt`) y la URL del código fuente exacto. Para un build propio sin GPL
-puede usarse un ffmpeg LGPL y grabar con otro codec o dejar solo decodificación. H.264/HEVC de
-entrada se decodifican con ese mismo ejecutable.
+El build estático recomendado es `9.1-essentials_build` de gyan.dev, que es **GPL v3** porque
+añade `libx264` para grabar H.264. Para no mezclar binarios de terceros con el paquete de OSVJ,
+las releases no lo incluyen: `packaging/AVISO-ffmpeg.txt` documenta origen, SHA-256, licencia y
+URL del código fuente exacto, y OSVJ solo ejecuta un `ffmpeg` cuyo SHA-256 coincida (o uno propio
+autorizado con `OSVJ_ALLOW_CUSTOM_FFMPEG=1`). Para un build propio sin GPL puede usarse un
+ffmpeg LGPL y grabar con otro codec o dejar solo decodificación. H.264/HEVC de entrada se
+decodifican con ese mismo ejecutable.
 
 ---
 

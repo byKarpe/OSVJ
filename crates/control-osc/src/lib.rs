@@ -165,11 +165,20 @@ impl OscServer {
         }
     }
 
-    /// Abre el puerto indicado.
+    /// Abre el puerto indicado en `127.0.0.1` por defecto.
+    ///
+    /// Para aceptar control desde otros equipos de la red hay que definir
+    /// explícitamente `OSVJ_OSC_BIND=0.0.0.0` (o una IP local concreta).
     pub fn start(&mut self, port: u16) -> Result<(), String> {
         self.stop();
-        let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], port)))
-            .map_err(|e| format!("OSC: no se pudo abrir el puerto {port}: {e}"))?;
+        let host = std::env::var("OSVJ_OSC_BIND").unwrap_or_else(|_| "127.0.0.1".to_owned());
+        let ip = host
+            .trim()
+            .parse::<std::net::IpAddr>()
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        let bind_addr = SocketAddr::new(ip, port);
+        let socket = UdpSocket::bind(bind_addr)
+            .map_err(|e| format!("OSC: no se pudo abrir {bind_addr}: {e}"))?;
         socket
             .set_read_timeout(Some(Duration::from_millis(150)))
             .map_err(|e| format!("OSC: {e}"))?;
@@ -200,7 +209,7 @@ impl OscServer {
         self.running = true;
         self.port = port;
         self.error = None;
-        log::info!("OSC: escuchando en UDP {port}");
+        log::info!("OSC: escuchando en UDP {bind_addr}");
         Ok(())
     }
 

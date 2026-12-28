@@ -117,14 +117,25 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Error> {
         file.flush()?;
         let _ = file.sync_all();
     }
-    if let Err(err) = fs::rename(&tmp, path) {
-        // Windows puede fallar si el destino está bloqueado; último intento
-        // borrando el destino (no es atómico, pero no deja datos a medias).
-        let _ = fs::remove_file(path);
-        fs::rename(&tmp, path).map_err(|_| {
+    let backup = backup_path(path);
+    let had_existing = path.exists();
+    if had_existing {
+        let _ = fs::remove_file(&backup);
+        if let Err(err) = fs::rename(path, &backup) {
             let _ = fs::remove_file(&tmp);
-            Error::Io(err.to_string())
-        })?;
+            return Err(Error::Io(err.to_string()));
+        }
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        // Restaurar el original si no se pudo colocar el nuevo fichero.
+        if had_existing {
+            let _ = fs::rename(&backup, path);
+        }
+        let _ = fs::remove_file(&tmp);
+        return Err(Error::Io(err.to_string()));
+    }
+    if had_existing {
+        let _ = fs::remove_file(&backup);
     }
     Ok(())
 }
@@ -135,6 +146,14 @@ fn tmp_path(path: &Path) -> PathBuf {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "proyecto".to_owned());
     path.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "proyecto".to_owned());
+    path.with_file_name(format!(".{name}.{}.bak", std::process::id()))
 }
 
 /// Guarda el autosave del usuario.

@@ -1,6 +1,6 @@
 [package]
 name = "osvj-desktop"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "MIT"
 description = "Interfaz moderna OSVJ (Tauri + Svelte) sobre el motor Rust"

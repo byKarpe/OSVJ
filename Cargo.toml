@@ -24,6 +24,7 @@ image = { version = "0.25", default-features = false, features = [
 eframe = "0.38"
 rfd = "0.18"
 rayon = "1"
+sha2 = "0.10"
 
 # La conversión DXV3 es sensible al rendimiento: incluso en compilaciones de
 # desarrollo conviene que el codificador y el mapeo se compilen optimizados.

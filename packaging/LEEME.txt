@@ -1,0 +1,45 @@
+OPENSOURCE VJ (OSVJ) - PAQUETE PORTABLE WINDOWS x64
+===================================================
+
+No requiere instalación: descomprime la carpeta donde quieras y ejecuta:
+
+- OSVJ.exe          Interfaz nueva (Tauri 2 + Svelte 5 + TypeScript).
+                     Incluye biblioteca con miniaturas, splash de precarga,
+                     selector de modo (Estudio / LightShow), lanzador de clips,
+                     mapeo de salida por cortes, carta de ajuste dinámica,
+                     convertidor DXV3 y aviso de actualizaciones desde GitHub.
+                     El modo LightShow incluye consola DMX Art-Net multiuniverso,
+                     catálogo de fixtures (integrado y Open Fixture Library),
+                     creador de fixtures, pads de movimiento/efectos/colores,
+                     constructor de movimientos y efectos propios y mezcla
+                     temporal de efectos.
+
+- OSVJ-Clasico.exe  Interfaz clásica (egui) con el motor completo: composición
+                     GPU, audio, efectos, salidas, grabación, MIDI/OSC/DMX.
+
+Requisitos:
+- Windows 10/11 x64.
+- WebView2 para OSVJ.exe (incluido en Windows 11; en Windows 10 puede
+  instalarse desde Microsoft).
+- Para decodificar vídeo y grabar MP4 hace falta un ffmpeg externo. Este
+  paquete NO incluye binarios de terceros: descarga el build recomendado desde
+  la URL de AVISO-ffmpeg.txt, comprueba su SHA-256 y copia ffmpeg.exe a
+  %LOCALAPPDATA%\OSVJ\ffmpeg\ffmpeg.exe. OSVJ valida el SHA-256 antes de
+  ejecutarlo. Sin ffmpeg, el resto de funciones (imágenes, GIF, secuencias,
+  generadores y LightShow) siguen funcionando.
+
+Privacidad y rutas:
+OSVJ solo lista, genera miniaturas o convierte archivos dentro de tu carpeta
+personal o de carpetas autorizadas explícitamente con "Elegir carpeta".
+
+Actualizaciones:
+La app comprueba las releases de https://github.com/byKarpe/OSVJ con etiqueta
+vX.Y.Z (no preliminares) y avisa cuando hay una versión más nueva.
+
+Licencia:
+OSVJ se publica bajo licencia MIT (ver LICENSE). ffmpeg es software libre GPL v3
+de terceros y se distribuye aparte; consulta AVISO-ffmpeg.txt para su origen,
+SHA-256 y código fuente.
+
+Proyecto:
+https://github.com/byKarpe/OSVJ

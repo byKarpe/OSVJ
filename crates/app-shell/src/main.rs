@@ -6,6 +6,7 @@
 //! OSVJ.exe                     abre la interfaz
 //! OSVJ.exe proyecto.osvj     abre un proyecto
 //! OSVJ.exe --selftest          autodiagnóstico sin ventana (genera PNG)
+//! OSVJ.exe --version           muestra la versión
 //! OSVJ.exe --help              muestra esta ayuda
 //! ```
 
@@ -14,9 +15,32 @@
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stdout(),
+            "{} {}",
+            osvj_app_shell::APP_NAME,
+            osvj_app_shell::APP_VERSION
+        );
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stdout(),
+            "OpenSource VJ {}\n\n\
+             Uso:\n  OSVJ.exe [proyecto.osvj]\n  OSVJ.exe --selftest\n  OSVJ.exe --convert-dxv entrada.mp4 salida.mov [--fps 60] [--dxt5]\n  OSVJ.exe --version\n  OSVJ.exe --help\n\n\
+             Atajos: espacio (reloj), 1-8 (columnas), Esc (parar), Ctrl+S (guardar),\n\
+             Ctrl+O (abrir), Ctrl+N (demo), F11 (pantalla completa).",
+            osvj_app_shell::APP_VERSION
+        );
+        return Ok(());
+    }
+
     diagnostics::init();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--convert-dxv") {
         std::process::exit(run_convert(&args));
     }
@@ -26,19 +50,6 @@ fn main() -> eframe::Result<()> {
     {
         std::process::exit(osvj_app_shell::selftest::run());
     }
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        use std::io::Write as _;
-        let _ = writeln!(
-            std::io::stdout(),
-            "OpenSource VJ {}\n\n\
-             Uso:\n  OSVJ.exe [proyecto.osvj]\n  OSVJ.exe --selftest\n  OSVJ.exe --convert-dxv entrada.mp4 salida.mov [--fps 60] [--dxt5]\n  OSVJ.exe --help\n\n\
-             Atajos: espacio (reloj), 1-8 (columnas), Esc (parar), Ctrl+S (guardar),\n\
-             Ctrl+O (abrir), Ctrl+N (demo), F11 (pantalla completa).",
-            osvj_app_shell::APP_VERSION
-        );
-        return Ok(());
-    }
-
     let startup = args
         .iter()
         .find(|a| !a.starts_with("--"))

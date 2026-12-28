@@ -1888,6 +1888,9 @@ impl LightShowController {
     }
 
     /// Actualiza controles globales de la consola.
+    ///
+    /// La firma refleja los siete controles expuestos por la consola de pads.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_controls(
         &mut self,
         master: f32,
