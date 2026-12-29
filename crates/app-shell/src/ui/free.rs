@@ -9,6 +9,7 @@ use super::{
     resource_color, resources_content,
 };
 use crate::app::OsvjApp;
+use crate::i18n::t;
 use crate::workspace::Block;
 use eframe::egui::{self, Align2, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui, vec2};
 
@@ -43,8 +44,8 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
             continue;
         };
         let mut open = true;
-        let mut window = egui::Window::new(block.label())
-            .id(Id::unique(("libre", block)))
+        let mut window = egui::Window::new(t(block.label()))
+            .id(Id::unique((t("libre"), block)))
             .default_pos(stored.min)
             .default_size(stored.size())
             .min_size(vec2(240.0, 80.0))
@@ -103,7 +104,7 @@ fn footer_chip(app: &OsvjApp, ui: &mut Ui) {
     let fps = app.fps;
     let ram = usage.ram_fraction();
     let status = app.status.clone();
-    egui::Area::new(Id::unique("pie-libre"))
+    egui::Area::new(Id::unique(t("pie-libre")))
         .anchor(Align2::RIGHT_BOTTOM, vec2(-12.0, -12.0))
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
@@ -117,19 +118,19 @@ fn footer_chip(app: &OsvjApp, ui: &mut Ui) {
                         ui.label(RichText::new(&status).size(9.5).color(TEXT_FAINT));
                         ui.separator();
                         ui.label(
-                            RichText::new(format!("CPU {:.0}%", usage.cpu * 100.0))
+                            RichText::new(crate::trf!("CPU {:.0}%", usage.cpu * 100.0))
                                 .size(9.5)
                                 .monospace()
                                 .color(resource_color(usage.cpu)),
                         );
                         ui.label(
-                            RichText::new(format!("RAM {:.0}%", ram * 100.0))
+                            RichText::new(crate::trf!("RAM {:.0}%", ram * 100.0))
                                 .size(9.5)
                                 .monospace()
                                 .color(resource_color(ram)),
                         );
                         ui.label(
-                            RichText::new(format!("{fps:.0} FPS"))
+                            RichText::new(crate::trf!("{fps:.0} FPS"))
                                 .size(9.5)
                                 .monospace()
                                 .color(if fps >= 45.0 { GREEN } else { YELLOW }),

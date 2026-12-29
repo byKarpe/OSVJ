@@ -5,6 +5,7 @@
   import logoFull from './assets/logo-full.png';
   import logoMark from './assets/logo-mark.png';
   import LightShow from './LightShow.svelte';
+  import { language, initLanguage, setLanguage, locale, translated } from './i18n';
 
   interface DriveDto {
     name: string;
@@ -335,7 +336,7 @@
     const date = new Date(iso);
     return Number.isNaN(date.getTime())
       ? iso
-      : date.toLocaleDateString('es-UY', { year: 'numeric', month: 'short', day: 'numeric' });
+      : date.toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
   }
 
   async function checkForUpdates(manual = false) {
@@ -1195,6 +1196,7 @@
   }
 
   onMount(() => {
+    initLanguage();
     refreshResources();
     const timer = setInterval(() => {
       refreshResources();
@@ -1236,7 +1238,7 @@
   });
 </script>
 
-<div class="shell">
+<div class="shell" use:translated>
   <div class="aurora aurora-1"></div>
   <div class="aurora aurora-2"></div>
 
@@ -1297,6 +1299,10 @@
         </div>
 
         <div class="title-actions">
+          <div class="lang-switch" role="group" aria-label="Idioma / Language">
+            <button class:active={$language === 'es'} aria-pressed={$language === 'es'} onclick={() => setLanguage('es')}>ES</button>
+            <button class:active={$language === 'en'} aria-pressed={$language === 'en'} onclick={() => setLanguage('en')}>EN</button>
+          </div>
           {#if project}
             <span class="chip purple"><span class="dot"></span> {project.name}</span>
           {/if}

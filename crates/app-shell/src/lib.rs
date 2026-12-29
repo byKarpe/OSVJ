@@ -21,6 +21,7 @@ pub mod convert;
 pub mod engine;
 pub mod fs_browser;
 pub mod gpu;
+pub mod i18n;
 pub mod media_cache;
 pub mod monitors;
 pub mod resources;

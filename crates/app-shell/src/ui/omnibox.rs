@@ -9,6 +9,7 @@ use super::browser;
 use super::{ellipsize, uv01};
 use crate::app::{DndPayload, OsvjApp};
 use crate::fs_browser::FsEntry;
+use crate::i18n::t;
 use crate::search::rank_match;
 use crate::theme::{self, ORANGE_DIM, SUNKEN, TEXT, TEXT_FAINT, YELLOW};
 use crate::workspace::{Block, SearchScope};
@@ -85,7 +86,7 @@ fn row_for_entry(entry: &FsEntry) -> Option<OmniboxRow> {
         target,
         name: entry.name.clone(),
         kind: if entry.is_dir {
-            "carpeta"
+            t("carpeta")
         } else {
             source_kind(entry.source.as_ref())
         },
@@ -99,19 +100,19 @@ fn row_for_entry(entry: &FsEntry) -> Option<OmniboxRow> {
 /// Etiqueta del tipo de medio, igual que en las tarjetas del navegador.
 fn source_kind(source: Option<&MediaSource>) -> &'static str {
     match source {
-        Some(MediaSource::Image(_)) => "imagen",
-        Some(MediaSource::Animated(_)) => "GIF animado",
-        Some(MediaSource::Sequence { .. }) => "secuencia",
-        Some(MediaSource::Video(_)) => "vídeo",
-        Some(MediaSource::Audio(_)) => "audio",
-        Some(MediaSource::Builtin(_)) | None => "medio",
+        Some(MediaSource::Image(_)) => t("imagen"),
+        Some(MediaSource::Animated(_)) => t("GIF animado"),
+        Some(MediaSource::Sequence { .. }) => t("secuencia"),
+        Some(MediaSource::Video(_)) => t("vídeo"),
+        Some(MediaSource::Audio(_)) => t("audio"),
+        Some(MediaSource::Builtin(_)) | None => t("medio"),
     }
 }
 
 fn scope_label(scope: SearchScope) -> &'static str {
     match scope {
-        SearchScope::Folder => "Esta carpeta",
-        SearchScope::Equipment => "Todo el equipo",
+        SearchScope::Folder => t("Esta carpeta"),
+        SearchScope::Equipment => t("Todo el equipo"),
     }
 }
 
@@ -202,7 +203,7 @@ fn build_rows(app: &OsvjApp) -> (Vec<OmniboxRow>, usize) {
             })
             .collect();
         for row in &mut rows {
-            row.kind = "equipo";
+            row.kind = t("equipo");
         }
         let equipment = rows.len();
         rows.extend(app.ui_prefs.browser_recent.iter().filter_map(|path| {
@@ -295,7 +296,7 @@ pub(super) fn bar(app: &mut OsvjApp, ui: &mut Ui) {
     // Id estable para la caja: con el automático, el widget enfocado y el
     // estado persistido pueden no coincidir entre fotogramas, y la
     // selección de Ctrl+K repetido se perdería en silencio.
-    let text_id = Id::unique("omnibox-text");
+    let text_id = Id::unique(t("omnibox-text"));
     if app.omnibox.focus_requested {
         app.omnibox.focus_requested = false;
         // Si ya estaba enfocado, Ctrl+K selecciona el texto sin tocar el
@@ -346,7 +347,7 @@ pub(super) fn bar(app: &mut OsvjApp, ui: &mut Ui) {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut app.search.query)
                         .id(text_id)
-                        .hint_text("Buscar medios o escribir una carpeta…")
+                        .hint_text(t("Buscar medios o escribir una carpeta…"))
                         .font(theme::font(theme::TextRole::Body))
                         .desired_width(text_w)
                         .event_filter(egui::EventFilter {
@@ -365,17 +366,15 @@ pub(super) fn bar(app: &mut OsvjApp, ui: &mut Ui) {
                     };
                     if ui
                         .selectable_value(&mut app.ui_prefs.search_scope, other, scope_label(scope))
-                        .on_hover_text(
-                            "Alterna el alcance: esta carpeta o todo el equipo \
-                         (Tab en el popup también lo alterna)",
-                        )
+                        .on_hover_text(t("Alterna el alcance: esta carpeta o todo el equipo \
+                         (Tab en el popup también lo alterna)"))
                         .clicked()
                     {
                         app.save_settings();
                     }
                     if width >= 360.0 {
                         ui.label(
-                            RichText::new("Ctrl+K")
+                            RichText::new(t("Ctrl+K"))
                                 .size(theme::text_size(theme::TextRole::Caption))
                                 .color(TEXT_FAINT),
                         );
@@ -391,7 +390,7 @@ pub(super) fn bar(app: &mut OsvjApp, ui: &mut Ui) {
     }
     let mut open = response.clicked() || response.gained_focus() || app.omnibox.open;
     let popup_width = 520.0_f32.min((screen_w - 16.0).max(200.0));
-    let popup_id = Id::unique("omnibox-popup");
+    let popup_id = Id::unique(t("omnibox-popup"));
     let mut pending: Option<(OmniboxTarget, bool)> = None;
     let mut close_after = false;
     // `open_bool` mantiene el espejo local: el Popup pone el bool a `false`
@@ -469,12 +468,12 @@ fn popup_content(
         ui.selectable_value(
             &mut app.ui_prefs.search_scope,
             SearchScope::Folder,
-            "Esta carpeta",
+            t("Esta carpeta"),
         );
         ui.selectable_value(
             &mut app.ui_prefs.search_scope,
             SearchScope::Equipment,
-            "Todo el equipo",
+            t("Todo el equipo"),
         );
     });
     if app.ui_prefs.search_scope != scope_before {
@@ -493,9 +492,9 @@ fn popup_content(
             ui.spinner();
             ui.label(
                 RichText::new(if busy {
-                    "Buscando…"
+                    t("Buscando…")
                 } else {
-                    "Leyendo carpeta…"
+                    t("Leyendo carpeta…")
                 })
                 .size(theme::text_size(theme::TextRole::Caption))
                 .color(TEXT_FAINT),
@@ -511,7 +510,7 @@ fn popup_content(
     }
     if !searching_empty && app.ui_prefs.search_scope == SearchScope::Folder {
         ui.label(
-            RichText::new(format!(
+            RichText::new(crate::trf!(
                 "Resultados en {}",
                 ellipsize(&app.fs_browser.current().display().to_string(), 56)
             ))
@@ -523,18 +522,18 @@ fn popup_content(
     let recent_count = rows.len() - equipment_count.min(rows.len());
     egui::ScrollArea::vertical()
         .max_height(300.0)
-        .id_salt("omnibox-resultados")
+        .id_salt(t("omnibox-resultados"))
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if searching_empty {
                 if equipment_count > 0 {
-                    ui.label(theme::section("Equipo"));
+                    ui.label(theme::section(t("Equipo")));
                     for (index, row) in rows[..equipment_count].iter().enumerate() {
                         row_widget(app, ui, row, index, pending, pointer_moved);
                     }
                 }
                 if recent_count > 0 {
-                    ui.label(theme::section("Recientes"));
+                    ui.label(theme::section(t("Recientes")));
                     for (offset, row) in rows[equipment_count..].iter().enumerate() {
                         row_widget(
                             app,
@@ -545,14 +544,14 @@ fn popup_content(
                             pointer_moved,
                         );
                     }
-                    if ui.small_button("Vaciar recientes").clicked() {
+                    if ui.small_button(t("Vaciar recientes")).clicked() {
                         app.ui_prefs.browser_recent.clear();
                         app.save_settings();
                     }
                 }
                 if rows.is_empty() {
                     ui.label(
-                        RichText::new("Cargando equipo…")
+                        RichText::new(t("Cargando equipo…"))
                             .size(theme::text_size(theme::TextRole::Caption))
                             .color(TEXT_FAINT),
                     );
@@ -560,11 +559,11 @@ fn popup_content(
             } else if rows.is_empty() {
                 if !busy && !folder_loading {
                     let scope = match app.ui_prefs.search_scope {
-                        SearchScope::Folder => "esta carpeta",
-                        SearchScope::Equipment => "todo el equipo",
+                        SearchScope::Folder => t("esta carpeta"),
+                        SearchScope::Equipment => t("todo el equipo"),
                     };
                     ui.label(
-                        RichText::new(format!("Sin resultados en {scope}"))
+                        RichText::new(crate::trf!("Sin resultados en {scope}"))
                             .size(theme::text_size(theme::TextRole::Body))
                             .color(TEXT),
                     );
@@ -578,7 +577,7 @@ fn popup_content(
 
     ui.separator();
     ui.label(
-        RichText::new("Enter abre o importa · Ctrl+Enter coloca en la celda activa · arrastra a una celda · Esc cierra")
+        RichText::new(t("Enter abre o importa · Ctrl+Enter coloca en la celda activa · arrastra a una celda · Esc cierra"))
             .size(theme::text_size(theme::TextRole::Caption))
             .color(TEXT_FAINT),
     );
@@ -604,7 +603,7 @@ fn row_widget(
             } else if let Some(id) = app.fs_browser.thumb(ui.ctx(), &row.path, row.is_video) {
                 ui.painter().image(id, rect, uv01(), Color32::WHITE);
             } else {
-                let glyph = if row.is_video { "▶" } else { "…" };
+                let glyph = if row.is_video { t("▶") } else { t("…") };
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -620,7 +619,7 @@ fn row_widget(
                         .color(TEXT),
                 );
                 ui.label(
-                    RichText::new(ellipsize(&format!("{} · {}", row.kind, row.parent), 60))
+                    RichText::new(ellipsize(&crate::trf!("{} · {}", row.kind, row.parent), 60))
                         .size(theme::text_size(theme::TextRole::Caption))
                         .color(TEXT_FAINT),
                 );
@@ -630,7 +629,7 @@ fn row_widget(
 
     let response = ui.interact(
         card.response.rect,
-        ui.scope_id().with(("omnibox-fila", index)),
+        ui.scope_id().with((t("omnibox-fila"), index)),
         Sense::click_and_drag(),
     );
     // Un puntero quieto sobre la lista no pisa la navegación con flechas
@@ -669,8 +668,8 @@ mod tests {
     #[test]
     fn folder_and_media_entries_produce_the_right_target() {
         let folder = FsEntry {
-            path: PathBuf::from("C:\\VJ\\Clips"),
-            name: "Clips".into(),
+            path: PathBuf::from(t("C:\\VJ\\Clips")),
+            name: t("Clips").into(),
             is_dir: true,
             source: None,
             size: 0,
@@ -681,10 +680,10 @@ mod tests {
         ));
 
         let media = FsEntry {
-            path: PathBuf::from("C:\\VJ\\fuego.mp4"),
-            name: "fuego.mp4".into(),
+            path: PathBuf::from(t("C:\\VJ\\fuego.mp4")),
+            name: t("fuego.mp4").into(),
             is_dir: false,
-            source: Some(MediaSource::Video(PathBuf::from("C:\\VJ\\fuego.mp4"))),
+            source: Some(MediaSource::Video(PathBuf::from(t("C:\\VJ\\fuego.mp4")))),
             size: 1,
         };
         assert!(matches!(
@@ -693,8 +692,8 @@ mod tests {
         ));
 
         let broken = FsEntry {
-            path: PathBuf::from("C:\\VJ\\nota.txt"),
-            name: "nota.txt".into(),
+            path: PathBuf::from(t("C:\\VJ\\nota.txt")),
+            name: t("nota.txt").into(),
             is_dir: false,
             source: None,
             size: 1,
@@ -734,11 +733,11 @@ mod tests {
     fn app_con_fuego() -> OsvjApp {
         use crate::fs_browser::{FsBrowser, entry};
         let mut app = OsvjApp::for_test();
-        app.search.query = "fuego".to_owned();
+        app.search.query = t("fuego").to_owned();
         app.fs_browser = FsBrowser::for_test(vec![
-            entry("fuego-a.mp4", false),
-            entry("fuego-b.mp4", false),
-            entry("fuego-c.mp4", false),
+            entry(t("fuego-a.mp4"), false),
+            entry(t("fuego-b.mp4"), false),
+            entry(t("fuego-c.mp4"), false),
         ]);
         app
     }
@@ -858,7 +857,7 @@ mod tests {
             vec![
                 egui::Event::ModifiersChanged(ctrl),
                 key_event(Key::K, ctrl),
-                egui::Event::Text("x".to_owned()),
+                egui::Event::Text(t("x").to_owned()),
             ],
         );
         assert_eq!(app.search.query, "x");
@@ -888,7 +887,12 @@ mod tests {
 
         // Si la caja hubiera recibido ArrowUp, el cursor estaría al inicio
         // y la X se antepondría; consumidas por el popup, se añade al final.
-        run_bar(&ctx, &mut app, vec![egui::Event::Text("X".to_owned())], 0.3);
+        run_bar(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Text(t("X").to_owned())],
+            0.3,
+        );
         assert_eq!(app.search.query, "fuegoX");
     }
 
@@ -896,7 +900,7 @@ mod tests {
     fn enter_without_results_keeps_the_text_focus() {
         let ctx = egui::Context::default();
         let mut app = app_con_fuego();
-        app.search.query = "zzz".to_owned();
+        app.search.query = t("zzz").to_owned();
         app.open_omnibox();
         run_bar(&ctx, &mut app, Vec::new(), 0.0);
 
@@ -911,7 +915,12 @@ mod tests {
         assert_eq!(app.search.query, "zzz");
         assert!(app.omnibox.open);
 
-        run_bar(&ctx, &mut app, vec![egui::Event::Text("!".to_owned())], 0.2);
+        run_bar(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Text(t("!").to_owned())],
+            0.2,
+        );
         assert_eq!(app.search.query, "zzz!");
     }
 }

@@ -2,6 +2,7 @@
 
 use super::{accent_button, ellipsize, fit_rect, small_drag, uv01};
 use crate::app::{APP_NAME, DragMode, DragState, OsvjApp};
+use crate::i18n::t;
 use crate::theme::{CARD, ORANGE, PANEL, STROKE, TEXT_DIM, TEXT_FAINT, YELLOW};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Layout, Rect, RichText, Sense,
@@ -13,7 +14,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
     if app.comp.outputs.is_empty() {
         app.comp
             .outputs
-            .push(OutputConfig::full_frame("Salida 1", 1280, 720));
+            .push(OutputConfig::full_frame(t("Salida 1"), 1280, 720));
         app.comp.selected_output = 0;
     }
     let count = app.comp.outputs.len();
@@ -26,8 +27,8 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
     let mut remove_output = None;
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Salida").size(10.5).color(TEXT_FAINT));
-        egui::ComboBox::from_id_salt("salida-editor")
+        ui.label(RichText::new(t("Salida")).size(10.5).color(TEXT_FAINT));
+        egui::ComboBox::from_id_salt(t("salida-editor"))
             .width(136.0)
             .selected_text(ellipsize(&names[oi], 18))
             .show_ui(ui, |ui| {
@@ -35,45 +36,49 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
                     ui.selectable_value(&mut app.comp.selected_output, index, ellipsize(name, 22));
                 }
             });
-        if ui.button("Añadir").on_hover_text("Nueva salida").clicked() {
+        if ui
+            .button(t("Añadir"))
+            .on_hover_text(t("Nueva salida"))
+            .clicked()
+        {
             let number = app.comp.outputs.len() + 1;
             app.comp.outputs.push(OutputConfig::full_frame(
-                &format!("Salida {number}"),
+                &crate::trf!("Salida {number}"),
                 1280,
                 720,
             ));
             app.comp.selected_output = app.comp.outputs.len() - 1;
             app.selected_slice = 0;
             app.needs_render = true;
-            app.mark_status(format!("Salida {number} creada"));
+            app.mark_status(crate::trf!("Salida {number} creada"));
         }
         if ui
-            .add_enabled(count > 1, egui::Button::new("Quitar"))
-            .on_hover_text("Eliminar la salida seleccionada")
+            .add_enabled(count > 1, egui::Button::new(t("Quitar")))
+            .on_hover_text(t("Eliminar la salida seleccionada"))
             .clicked()
         {
             remove_output = Some(oi);
         }
 
         ui.separator();
-        ui.label(RichText::new("Nombre").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Nombre")).size(10.0).color(TEXT_FAINT));
         ui.add(egui::TextEdit::singleline(&mut app.comp.outputs[oi].name).desired_width(104.0));
 
         let mut width = app.comp.outputs[oi].width;
         let mut height = app.comp.outputs[oi].height;
-        ui.label(RichText::new("Tamaño").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Tamaño")).size(10.0).color(TEXT_FAINT));
         let width_changed = ui
             .add(egui::DragValue::new(&mut width).range(64..=7680).speed(1.0))
-            .on_hover_text("Ancho del lienzo en píxeles")
+            .on_hover_text(t("Ancho del lienzo en píxeles"))
             .changed();
-        ui.label("×");
+        ui.label(t("×"));
         let height_changed = ui
             .add(
                 egui::DragValue::new(&mut height)
                     .range(64..=7680)
                     .speed(1.0),
             )
-            .on_hover_text("Alto del lienzo en píxeles")
+            .on_hover_text(t("Alto del lienzo en píxeles"))
             .changed();
         if width_changed {
             app.comp.outputs[oi].width = width;
@@ -102,12 +107,12 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
         app.comp.selected_output = app.comp.selected_output.min(app.comp.outputs.len() - 1);
         app.selected_slice = 0;
         app.needs_render = true;
-        app.mark_status("Salida eliminada");
+        app.mark_status(t("Salida eliminada"));
     }
 
     ui.horizontal(|ui| {
         let mut test = app.comp.outputs[oi].test_pattern;
-        if ui.checkbox(&mut test, "Patrón de prueba").changed() {
+        if ui.checkbox(&mut test, t("Patrón de prueba")).changed() {
             app.comp.outputs[oi].test_pattern = test;
             app.needs_render = true;
         }
@@ -116,21 +121,21 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
         let monitors = crate::monitors::count().max(1);
         let mut monitor = app.comp.outputs[oi].monitor;
         let label = match monitor {
-            None => "Ventana normal".to_owned(),
-            Some(index) => format!("Pantalla {}", index + 1),
+            None => t("Ventana normal").to_owned(),
+            Some(index) => crate::trf!("Pantalla {}", index + 1),
         };
-        ui.label(RichText::new("Monitor").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Monitor")).size(10.0).color(TEXT_FAINT));
         let previous = monitor;
-        egui::ComboBox::from_id_salt(("monitor-salida", oi))
+        egui::ComboBox::from_id_salt((t("monitor-salida"), oi))
             .width(148.0)
             .selected_text(label)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut monitor, None, "Ventana normal");
+                ui.selectable_value(&mut monitor, None, t("Ventana normal"));
                 for index in 0..monitors {
                     ui.selectable_value(
                         &mut monitor,
                         Some(index),
-                        format!("Pantalla {} (completa)", index + 1),
+                        crate::trf!("Pantalla {} (completa)", index + 1),
                     );
                 }
             });
@@ -142,43 +147,43 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             app.needs_render = true;
             ui.ctx().request_repaint();
             app.mark_status(match monitor {
-                Some(index) => format!("Salida en pantalla {} a pantalla completa", index + 1),
-                None => "Salida en ventana normal".to_owned(),
+                Some(index) => crate::trf!("Salida en pantalla {} a pantalla completa", index + 1),
+                None => t("Salida en ventana normal").to_owned(),
             });
         }
 
         let open = app.open_outputs.contains(&oi);
         if open {
-            if ui.button("Cerrar ventana").clicked() {
+            if ui.button(t("Cerrar ventana")).clicked() {
                 app.open_outputs.remove(&oi);
             }
             if ui
-                .button("Pantalla completa")
-                .on_hover_text("Proyecta esta salida a pantalla completa (Esc para salir)")
+                .button(t("Pantalla completa"))
+                .on_hover_text(t("Proyecta esta salida a pantalla completa (Esc para salir)"))
                 .clicked()
             {
-                let id = egui::ViewportId::from_hash_of(("osvj-salida", oi));
+                let id = egui::ViewportId::from_hash_of((t("osvj-salida"), oi));
                 ui.ctx()
                     .send_viewport_cmd_to(id, egui::ViewportCommand::Fullscreen(true));
             }
         } else {
-            if accent_button(ui, "Abrir ventana").clicked() {
+            if accent_button(ui, t("Abrir ventana")).clicked() {
                 app.open_outputs.insert(oi);
                 app.needs_render = true;
                 ui.ctx().request_repaint();
                 app.mark_status(
-                    "Ventana de salida abierta · F para pantalla completa · Esc para salir",
+                    t("Ventana de salida abierta · F para pantalla completa · Esc para salir"),
                 );
             }
             ui.label(
-                RichText::new("La ventana de salida se puede poner a pantalla completa o mover a otro monitor.")
+                RichText::new(t("La ventana de salida se puede poner a pantalla completa o mover a otro monitor."))
                     .size(10.0)
                     .color(TEXT_FAINT),
             );
         }
 
         if app.comp.outputs[oi].slices.iter().all(|s| !s.enabled) {
-            ui.label(RichText::new("Todos los cortes están desactivados").size(10.0).color(YELLOW));
+            ui.label(RichText::new(t("Todos los cortes están desactivados")).size(10.0).color(YELLOW));
         }
     });
 
@@ -187,8 +192,10 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let mut active = effect.is_some();
         if ui
-            .checkbox(&mut active, "Efecto de salida")
-            .on_hover_text("Se aplica a todo el lienzo después de componer los cortes")
+            .checkbox(&mut active, t("Efecto de salida"))
+            .on_hover_text(t(
+                "Se aplica a todo el lienzo después de componer los cortes",
+            ))
             .changed()
         {
             effect = if active {
@@ -201,13 +208,13 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             };
         }
         if let Some(fx) = effect.as_mut() {
-            ui.checkbox(&mut fx.enabled, "Activo");
-            egui::ComboBox::from_id_salt(("efecto-salida", oi))
+            ui.checkbox(&mut fx.enabled, t("Activo"));
+            egui::ComboBox::from_id_salt((t("efecto-salida"), oi))
                 .width(142.0)
-                .selected_text(fx.kind.label())
+                .selected_text(t(fx.kind.label()))
                 .show_ui(ui, |ui| {
                     for kind in project_model::EffectKind::all() {
-                        ui.selectable_value(&mut fx.kind, kind, kind.label());
+                        ui.selectable_value(&mut fx.kind, kind, t(kind.label()));
                     }
                 });
             ui.label(
@@ -230,9 +237,11 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             }
         } else {
             ui.label(
-                RichText::new("Aplica un efecto a todo el lienzo después de los cortes.")
-                    .size(10.0)
-                    .color(TEXT_FAINT),
+                RichText::new(t(
+                    "Aplica un efecto a todo el lienzo después de los cortes.",
+                ))
+                .size(10.0)
+                .color(TEXT_FAINT),
             );
         }
     });
@@ -244,8 +253,8 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
     ui.add_space(3.0);
     ui.horizontal(|ui| {
         if ui
-            .button("Añadir corte")
-            .on_hover_text("Añade un corte nuevo centrado")
+            .button(t("Añadir corte"))
+            .on_hover_text(t("Añade un corte nuevo centrado"))
             .clicked()
         {
             let slices = &mut app.comp.outputs[oi];
@@ -253,7 +262,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             let width = slices.width as f32;
             let height = slices.height as f32;
             slices.slices.push(SliceConfig {
-                name: format!("Corte {number}"),
+                name: crate::trf!("Corte {number}"),
                 enabled: true,
                 src: [0.0, 0.0, 1.0, 1.0],
                 dst: [width * 0.18, height * 0.18, width * 0.64, height * 0.64],
@@ -267,8 +276,8 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             app.needs_render = true;
         }
         if ui
-            .button("Corte a pantalla completa")
-            .on_hover_text("Crea un corte que ocupa todo el lienzo")
+            .button(t("Corte a pantalla completa"))
+            .on_hover_text(t("Crea un corte que ocupa todo el lienzo"))
             .clicked()
         {
             let slices = &mut app.comp.outputs[oi];
@@ -276,7 +285,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             let width = slices.width as f32;
             let height = slices.height as f32;
             slices.slices.push(SliceConfig {
-                name: format!("Pantalla {number}"),
+                name: crate::trf!("Pantalla {number}"),
                 enabled: true,
                 src: [0.0, 0.0, 1.0, 1.0],
                 dst: [0.0, 0.0, width, height],
@@ -290,7 +299,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             app.needs_render = true;
         }
         ui.label(
-            RichText::new(format!(
+            RichText::new(crate::trf!(
                 "{} corte(s) · {}×{} px",
                 app.comp.outputs[oi].slices.len(),
                 app.comp.outputs[oi].width,
@@ -305,7 +314,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
     let available = ui.available_size();
     ui.horizontal_top(|ui| {
         egui::ScrollArea::vertical()
-            .id_salt(("salida-controles", oi))
+            .id_salt((t("salida-controles"), oi))
             .auto_shrink([false, false])
             .max_height(available.y.max(120.0))
             .max_width(332.0)
@@ -327,7 +336,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
 }
 
 fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
-    ui.label(RichText::new("CORTES").size(10.5).color(TEXT_FAINT));
+    ui.label(RichText::new(t("CORTES")).size(10.5).color(TEXT_FAINT));
 
     let snapshot: Vec<(String, bool)> = app.comp.outputs[oi]
         .slices
@@ -345,8 +354,8 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
             ui.horizontal(|ui| {
                 let mut checked = *enabled;
                 if ui
-                    .checkbox(&mut checked, "")
-                    .on_hover_text("Activar o silenciar este corte")
+                    .checkbox(&mut checked, t(""))
+                    .on_hover_text(t("Activar o silenciar este corte"))
                     .changed()
                 {
                     app.comp.outputs[oi].slices[index].enabled = checked;
@@ -355,14 +364,15 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
                 if ui
                     .selectable_label(
                         selected,
-                        RichText::new(format!("{}. {}", index + 1, ellipsize(name, 17))).size(11.0),
+                        RichText::new(crate::trf!("{}. {}", index + 1, ellipsize(name, 17)))
+                            .size(11.0),
                     )
                     .clicked()
                 {
                     app.selected_slice = index;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if snapshot.len() > 1 && ui.small_button("×").clicked() {
+                    if snapshot.len() > 1 && ui.small_button(t("×")).clicked() {
                         delete = Some(index);
                     }
                 });
@@ -393,91 +403,97 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
 
     ui.add_space(2.0);
     ui.label(
-        RichText::new(format!("CORTE {} DE {}", selected + 1, total))
+        RichText::new(crate::trf!("CORTE {} DE {}", selected + 1, total))
             .size(10.5)
             .color(TEXT_FAINT),
     );
 
     let slice = &mut app.comp.outputs[oi].slices[selected];
     ui.horizontal(|ui| {
-        ui.checkbox(&mut slice.enabled, "Activo");
+        ui.checkbox(&mut slice.enabled, t("Activo"));
         ui.add(egui::TextEdit::singleline(&mut slice.name).desired_width(180.0));
     });
 
-    ui.label(RichText::new("Origen (0–1)").size(9.5).color(TEXT_FAINT));
+    ui.label(RichText::new(t("Origen (0–1)")).size(9.5).color(TEXT_FAINT));
     ui.horizontal(|ui| {
-        ui.label("X");
+        ui.label(t("X"));
         small_drag(
             ui,
             &mut slice.src[0],
             0.005,
             0.0..=1.0,
-            "Recorte horizontal de origen",
+            t("Recorte horizontal de origen"),
         );
-        ui.label("Y");
+        ui.label(t("Y"));
         small_drag(
             ui,
             &mut slice.src[1],
             0.005,
             0.0..=1.0,
-            "Recorte vertical de origen",
+            t("Recorte vertical de origen"),
         );
-        ui.label("An");
+        ui.label(t("An"));
         small_drag(
             ui,
             &mut slice.src[2],
             0.005,
             0.01..=1.0,
-            "Ancho del recorte",
+            t("Ancho del recorte"),
         );
-        ui.label("Al");
-        small_drag(ui, &mut slice.src[3], 0.005, 0.01..=1.0, "Alto del recorte");
+        ui.label(t("Al"));
+        small_drag(
+            ui,
+            &mut slice.src[3],
+            0.005,
+            0.01..=1.0,
+            t("Alto del recorte"),
+        );
     });
 
     ui.label(
-        RichText::new("Destino (píxeles)")
+        RichText::new(t("Destino (píxeles)"))
             .size(9.5)
             .color(TEXT_FAINT),
     );
     ui.horizontal(|ui| {
-        ui.label("X");
+        ui.label(t("X"));
         small_drag(
             ui,
             &mut slice.dst[0],
             1.0,
             -8192.0..=8192.0,
-            "Posición X en el lienzo",
+            t("Posición X en el lienzo"),
         );
-        ui.label("Y");
+        ui.label(t("Y"));
         small_drag(
             ui,
             &mut slice.dst[1],
             1.0,
             -8192.0..=8192.0,
-            "Posición Y en el lienzo",
+            t("Posición Y en el lienzo"),
         );
     });
     ui.horizontal(|ui| {
-        ui.label("An");
+        ui.label(t("An"));
         small_drag(
             ui,
             &mut slice.dst[2],
             1.0,
             8.0..=8192.0,
-            "Ancho en el lienzo",
+            t("Ancho en el lienzo"),
         );
-        ui.label("Al");
+        ui.label(t("Al"));
         small_drag(
             ui,
             &mut slice.dst[3],
             1.0,
             8.0..=8192.0,
-            "Alto en el lienzo",
+            t("Alto en el lienzo"),
         );
     });
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Opacidad").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Opacidad")).size(10.0).color(TEXT_FAINT));
         ui.add(
             egui::Slider::new(&mut slice.opacity, 0.0..=1.0)
                 .show_value(true)
@@ -485,7 +501,7 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
         );
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Suavizado").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Suavizado")).size(10.0).color(TEXT_FAINT));
         ui.add(
             egui::Slider::new(&mut slice.softness, 0.0..=0.5)
                 .show_value(true)
@@ -493,48 +509,53 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
         );
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Forma").size(10.0).color(TEXT_FAINT));
-        egui::ComboBox::from_id_salt("forma-corte")
+        ui.label(RichText::new(t("Forma")).size(10.0).color(TEXT_FAINT));
+        egui::ComboBox::from_id_salt(t("forma-corte"))
             .width(110.0)
             .selected_text(match slice.shape {
-                project_model::SliceShape::Rect => "Rectángulo",
-                project_model::SliceShape::Ellipse => "Elipse",
+                project_model::SliceShape::Rect => t("Rectángulo"),
+                project_model::SliceShape::Ellipse => t("Elipse"),
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(
                     &mut slice.shape,
                     project_model::SliceShape::Rect,
-                    "Rectángulo",
+                    t("Rectángulo"),
                 );
                 ui.selectable_value(
                     &mut slice.shape,
                     project_model::SliceShape::Ellipse,
-                    "Elipse",
+                    t("Elipse"),
                 );
             });
         if slice.shape == project_model::SliceShape::Rect {
-            ui.label(RichText::new("Redondeo").size(10.0).color(TEXT_FAINT));
+            ui.label(RichText::new(t("Redondeo")).size(10.0).color(TEXT_FAINT));
             ui.add(
                 egui::Slider::new(&mut slice.corner, 0.0..=0.5)
                     .show_value(true)
                     .max_decimals(2),
             )
-            .on_hover_text("Redondea las esquinas del corte (0 = esquinas rectas)");
+            .on_hover_text(t("Redondea las esquinas del corte (0 = esquinas rectas)"));
         }
     });
 
     ui.label(
-        RichText::new("Perspectiva (esquinas)")
+        RichText::new(t("Perspectiva (esquinas)"))
             .size(9.5)
             .color(TEXT_FAINT),
     );
-    egui::Grid::new("warp-esquinas")
+    egui::Grid::new(t("warp-esquinas"))
         .num_columns(3)
         .spacing([6.0, 3.0])
         .show(ui, |ui| {
-            for (corner, label) in ["Sup. izq.", "Sup. der.", "Inf. der.", "Inf. izq."]
-                .into_iter()
-                .enumerate()
+            for (corner, label) in [
+                t("Sup. izq."),
+                t("Sup. der."),
+                t("Inf. der."),
+                t("Inf. izq."),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 ui.label(RichText::new(label).size(9.0).color(TEXT_FAINT));
                 small_drag(
@@ -542,32 +563,32 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
                     &mut slice.warp[corner * 2],
                     0.002,
                     -0.5..=0.5,
-                    "Desplazamiento X de la esquina",
+                    t("Desplazamiento X de la esquina"),
                 );
                 small_drag(
                     ui,
                     &mut slice.warp[corner * 2 + 1],
                     0.002,
                     -0.5..=0.5,
-                    "Desplazamiento Y de la esquina",
+                    t("Desplazamiento Y de la esquina"),
                 );
                 ui.end_row();
             }
         });
-    if ui.small_button("Reiniciar esquinas").clicked() {
+    if ui.small_button(t("Reiniciar esquinas")).clicked() {
         slice.warp = [0.0; 8];
     }
 
     ui.horizontal(|ui| {
-        if ui.small_button("Llenar lienzo").clicked() {
+        if ui.small_button(t("Llenar lienzo")).clicked() {
             slice.src = [0.0, 0.0, 1.0, 1.0];
             slice.dst = [0.0, 0.0, canvas.0, canvas.1];
         }
-        if ui.small_button("Centrar").clicked() {
+        if ui.small_button(t("Centrar")).clicked() {
             slice.dst[0] = (canvas.0 - slice.dst[2]) * 0.5;
             slice.dst[1] = (canvas.1 - slice.dst[3]) * 0.5;
         }
-        if ui.small_button("Cuadrar 16:9").clicked() {
+        if ui.small_button(t("Cuadrar 16:9")).clicked() {
             let target = (canvas.0 / 16.0 * 9.0).min(canvas.1);
             let width = target * 16.0 / 9.0;
             slice.dst[2] = width;
@@ -577,9 +598,11 @@ fn slice_list(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
         }
     });
     ui.label(
-        RichText::new("Consejo: añade un corte por proyector o pantalla y colócalos en el lienzo.")
-            .size(9.5)
-            .color(TEXT_FAINT),
+        RichText::new(t(
+            "Consejo: añade un corte por proyector o pantalla y colócalos en el lienzo.",
+        ))
+        .size(9.5)
+        .color(TEXT_FAINT),
     );
 }
 
@@ -675,7 +698,7 @@ fn preview(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
         painter.text(
             label_rect.left_center() + vec2(4.0, 0.0),
             Align2::LEFT_CENTER,
-            format!("{}. {}", index + 1, ellipsize(name, 15)),
+            crate::trf!("{}. {}", index + 1, ellipsize(name, 15)),
             FontId::proportional(9.5),
             color,
         );
@@ -685,7 +708,7 @@ fn preview(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
         painter.text(
             target.center(),
             Align2::CENTER_CENTER,
-            "Activa o añade un corte",
+            t("Activa o añade un corte"),
             FontId::proportional(13.0),
             TEXT_FAINT,
         );
@@ -767,14 +790,14 @@ fn preview(app: &mut OsvjApp, ui: &mut Ui, oi: usize) {
     painter.text(
         rect.left_bottom() + vec2(8.0, -6.0),
         Align2::LEFT_BOTTOM,
-        "Arrastra un corte para moverlo · esquina inferior derecha para redimensionar",
+        t("Arrastra un corte para moverlo · esquina inferior derecha para redimensionar"),
         FontId::proportional(10.0),
         TEXT_FAINT,
     );
     painter.text(
         rect.right_bottom() + vec2(-8.0, -6.0),
         Align2::RIGHT_BOTTOM,
-        format!("{}×{} px", canvas_w as u32, canvas_h as u32),
+        crate::trf!("{}×{} px", canvas_w as u32, canvas_h as u32),
         FontId::monospace(10.0),
         TEXT_DIM,
     );
@@ -801,9 +824,9 @@ pub(super) fn viewports(app: &mut OsvjApp, ctx: &egui::Context) {
             .and_then(|t| t.as_ref())
             .map(egui::TextureHandle::id);
         let aspect = output.width.max(1) as f32 / output.height.max(1) as f32;
-        let viewport_id = egui::ViewportId::from_hash_of(("osvj-salida", index));
+        let viewport_id = egui::ViewportId::from_hash_of((t("osvj-salida"), index));
         let builder = egui::ViewportBuilder::default()
-            .with_title(format!("{} — {}", output.name, APP_NAME))
+            .with_title(crate::trf!("{} — {}", output.name, APP_NAME))
             .with_inner_size([
                 (output.width as f32 * 0.55).clamp(320.0, 1600.0),
                 (output.height as f32 * 0.55).clamp(180.0, 1000.0),
@@ -842,7 +865,7 @@ pub(super) fn viewports(app: &mut OsvjApp, ctx: &egui::Context) {
                 painter.text(
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    "Preparando salida…",
+                    t("Preparando salida…"),
                     FontId::proportional(14.0),
                     TEXT_FAINT,
                 );

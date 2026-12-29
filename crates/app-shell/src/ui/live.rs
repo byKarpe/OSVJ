@@ -6,6 +6,7 @@
 
 use super::{fit_rect, uv01};
 use crate::app::OsvjApp;
+use crate::i18n::t;
 use crate::theme::{CARD, ORANGE, PANEL, STROKE, TEXT_DIM, TEXT_FAINT};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -16,25 +17,25 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let monitors = crate::monitors::count().max(1);
         ui.label(
-            RichText::new("Monitor en vivo")
+            RichText::new(t("Monitor en vivo"))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
         let mut monitor = app.live_monitor;
         let label = match monitor {
-            None => "Ventana normal".to_owned(),
-            Some(index) => format!("Pantalla {}", index + 1),
+            None => t("Ventana normal").to_owned(),
+            Some(index) => crate::trf!("Pantalla {}", index + 1),
         };
-        egui::ComboBox::from_id_salt("monitor-vivo")
+        egui::ComboBox::from_id_salt(t("monitor-vivo"))
             .width(160.0)
             .selected_text(label)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut monitor, None, "Ventana normal");
+                ui.selectable_value(&mut monitor, None, t("Ventana normal"));
                 for index in 0..monitors {
                     ui.selectable_value(
                         &mut monitor,
                         Some(index),
-                        format!("Pantalla {} (completa)", index + 1),
+                        crate::trf!("Pantalla {} (completa)", index + 1),
                     );
                 }
             });
@@ -47,9 +48,9 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
 
         let open = app.live_open;
         let button = egui::Button::new(if open {
-            "Cerrar ventana en vivo"
+            t("Cerrar ventana en vivo")
         } else {
-            "Abrir ventana en vivo"
+            t("Abrir ventana en vivo")
         })
         .fill(if open { CARD } else { ORANGE });
         if ui.add(button).clicked() {
@@ -57,7 +58,7 @@ pub(super) fn tab(app: &mut OsvjApp, ui: &mut Ui) {
             ui.ctx().request_repaint();
         }
         ui.label(
-            RichText::new("F: pantalla completa · Esc: salir")
+            RichText::new(t("F: pantalla completa · Esc: salir"))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
@@ -90,7 +91,7 @@ pub(super) fn draw_pair(app: &mut OsvjApp, ui: &mut Ui, preview_rect: Rect, live
     draw_monitor(
         ui,
         preview_rect,
-        "PREVIEW",
+        t("PREVIEW"),
         preview_tex,
         16.0 / 9.0,
         name,
@@ -116,7 +117,7 @@ pub(super) fn draw_pair(app: &mut OsvjApp, ui: &mut Ui, preview_rect: Rect, live
     draw_monitor(
         ui,
         live_rect,
-        "EN VIVO",
+        t("EN VIVO"),
         live_tex,
         aspect,
         None,
@@ -150,7 +151,11 @@ fn draw_monitor(
         painter.text(
             target.center(),
             Align2::CENTER_CENTER,
-            if empty { "SIN SEÑAL" } else { "CARGANDO…" },
+            if empty {
+                t("SIN SEÑAL")
+            } else {
+                t("CARGANDO…")
+            },
             FontId::proportional(16.0),
             Color32::from_rgb(70, 70, 78),
         );
@@ -184,9 +189,9 @@ pub(super) fn viewports(app: &mut OsvjApp, ctx: &egui::Context) {
     } else {
         app.frame.width as f32 / app.frame.height as f32
     };
-    let viewport_id = egui::ViewportId::from_hash_of("osvj-vivo");
+    let viewport_id = egui::ViewportId::from_hash_of(t("osvj-vivo"));
     let builder = egui::ViewportBuilder::default()
-        .with_title("Vista en vivo — OSVJ")
+        .with_title(t("Vista en vivo — OSVJ"))
         .with_inner_size([960.0, 540.0])
         .with_min_inner_size([320.0, 180.0]);
     let builder = if let Some(monitor) = app.live_monitor {
@@ -221,7 +226,7 @@ pub(super) fn viewports(app: &mut OsvjApp, ctx: &egui::Context) {
                 painter.text(
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    "SIN SEÑAL",
+                    t("SIN SEÑAL"),
                     FontId::proportional(20.0),
                     Color32::from_rgb(80, 80, 88),
                 );

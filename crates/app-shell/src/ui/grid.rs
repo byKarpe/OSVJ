@@ -3,6 +3,7 @@
 use super::metrics::{CellMode, cell_mode, cell_text_chars, grid_metrics};
 use super::{ellipsize, fit_rect, uv01};
 use crate::app::{DndPayload, OsvjApp, PreviewTarget};
+use crate::i18n::t;
 use crate::theme::{CARD, ORANGE, PANEL, STROKE, TEXT, TEXT_DIM, TEXT_FAINT, YELLOW, card_frame};
 use eframe::egui::{
     Align2, Area, Color32, CornerRadius, DragAndDrop, FontId, Frame, Id, Margin, Order, Rect,
@@ -64,7 +65,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
             ui.painter().text(
                 header_rect.left_center() + vec2(4.0, 0.0),
                 Align2::LEFT_CENTER,
-                "COLUMNAS",
+                t("COLUMNAS"),
                 FontId::proportional(9.0),
                 TEXT_FAINT,
             );
@@ -82,7 +83,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                format!("{}", column + 1),
+                crate::trf!("{}", column + 1),
                 FontId::proportional(10.5),
                 if hot { ORANGE } else { TEXT_DIM },
             );
@@ -92,7 +93,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
             if response.clicked() {
                 app.trigger_column(column);
             }
-            response.on_hover_text(format!(
+            response.on_hover_text(crate::trf!(
                 "Disparar la columna {} completa (tecla {})",
                 column + 1,
                 column + 1
@@ -103,7 +104,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
     // Filas: la capa superior del dibujo se muestra arriba, como en un mezclador.
     // La cabecera de columnas queda fija fuera del scroll.
     ScrollArea::vertical()
-        .id_salt("rejilla-clips")
+        .id_salt(t("rejilla-clips"))
         .max_height((ui.available_height() - 24.0).max(80.0))
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -129,7 +130,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                     painter.text(
                         label_rect.left_top() + vec2(6.0, 4.0),
                         Align2::LEFT_TOP,
-                        format!("C{}", layer_index + 1),
+                        crate::trf!("C{}", layer_index + 1),
                         FontId::proportional(13.0),
                         if visible[layer_index] {
                             TEXT
@@ -152,7 +153,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                         painter.text(
                             label_rect.right_top() + vec2(-4.0, 4.0),
                             Align2::RIGHT_TOP,
-                            "oculta",
+                            t("oculta"),
                             FontId::proportional(8.0),
                             TEXT_FAINT,
                         );
@@ -160,7 +161,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                     if label_resp.clicked() {
                         app.selected_layer = layer_index;
                     }
-                    label_resp.on_hover_text("Seleccionar capa para transformar y aplicar efectos");
+                    label_resp.on_hover_text(t("Seleccionar capa para transformar y aplicar efectos"));
 
                     for (column, slot) in clips[layer_index].iter().enumerate() {
                         let (rect, mut response) =
@@ -230,7 +231,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                             painter.text(
                                 rect.center(),
                                 Align2::CENTER_CENTER,
-                                "+",
+                                t("+"),
                                 FontId::proportional(if mode == CellMode::ThumbOnly {
                                     12.0
                                 } else {
@@ -260,7 +261,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                             painter.text(
                                 rect.right_top() + vec2(-4.0, 3.0),
                                 Align2::RIGHT_TOP,
-                                ">",
+                                t(">"),
                                 FontId::monospace(9.0),
                                 ORANGE,
                             );
@@ -272,7 +273,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                             painter.text(
                                 rect.center() + vec2(0.0, -6.0),
                                 Align2::CENTER_CENTER,
-                                "convirtiendo…",
+                                t("convirtiendo…"),
                                 FontId::proportional(9.0),
                                 YELLOW,
                             );
@@ -302,9 +303,9 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                             if clip.is_some() && !on_name {
                                 app.trigger_cell(layer_index, column);
                             } else if clip.is_some() {
-                                app.mark_status(format!(
+                                app.mark_status(crate::trf!(
                                     "Seleccionado para preview: {} (pulsa el thumbnail para lanzar)",
-                                    clip.map_or("", |(name, _)| name.as_str())
+                                    clip.map_or(t(""), |(name, _)| name.as_str())
                                 ));
                             }
                         }
@@ -315,20 +316,20 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
                             response = response.on_hover_text(name.as_str());
                         }
                         response.context_menu(|ui| {
-                            if clip.is_some() && ui.button("Disparar clip").clicked() {
+                            if clip.is_some() && ui.button(t("Disparar clip")).clicked() {
                                 app.trigger_cell(layer_index, column);
                                 ui.close();
                             }
-                            if ui.button("Asignar medio seleccionado").clicked() {
+                            if ui.button(t("Asignar medio seleccionado")).clicked() {
                                 app.assign_selected_media();
                                 ui.close();
                             }
-                            if clip.is_some() && ui.button("Quitar clip").clicked() {
+                            if clip.is_some() && ui.button(t("Quitar clip")).clicked() {
                                 app.clear_cell(layer_index, column);
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button("Detener esta capa").clicked() {
+                            if ui.button(t("Detener esta capa")).clicked() {
                                 app.stop_layer(layer_index);
                                 ui.close();
                             }
@@ -343,7 +344,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
         && let Some(pointer) = ui.ctx().pointer_hover_pos()
     {
         let name = payload.display_name(&app.comp);
-        Area::new(Id::unique("arrastre-etiqueta"))
+        Area::new(Id::unique(t("arrastre-etiqueta")))
             .order(Order::Foreground)
             .fixed_pos(pointer + vec2(12.0, 12.0))
             .show(ui.ctx(), |ui| {
@@ -361,7 +362,7 @@ pub(super) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
     ui.add_space(2.0);
     ui.label(
         RichText::new(
-            "Clic en el thumbnail: disparar · clic en el nombre: preview · clic derecho: opciones · teclas 1–8: columna · Esc: parar todo · arrastra a otra celda para intercambiar",
+            t("Clic en el thumbnail: disparar · clic en el nombre: preview · clic derecho: opciones · teclas 1–8: columna · Esc: parar todo · arrastra a otra celda para intercambiar"),
         )
         .size(9.5)
         .color(TEXT_FAINT),

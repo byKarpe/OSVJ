@@ -5,6 +5,7 @@
 //! incluido y, por tanto, OSVJ. Los trabajos se encolan para no saturar la CPU
 //! cuando se importan varios vídeos a la vez.
 
+use crate::i18n::t;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -140,12 +141,12 @@ impl Converter {
         auto: bool,
     ) -> Result<(), String> {
         if video_io::ffmpeg_path().is_none() {
-            return Err("ffmpeg no encontrado".to_owned());
+            return Err(t("ffmpeg no encontrado").to_owned());
         }
         if let Some(free) = free_space_for(&output)
             && free < MIN_FREE_BYTES
         {
-            return Err(format!(
+            return Err(crate::trf!(
                 "espacio insuficiente en disco ({:.1} GB libres); DXV3 ocupa bastante más que el original",
                 free as f64 / 1_000_000_000.0
             ));
@@ -217,7 +218,7 @@ impl Converter {
         let output = job.output.clone();
         let auto = job.auto;
         let handle = std::thread::Builder::new()
-            .name("osvj-dxv".to_owned())
+            .name(t("osvj-dxv").to_owned())
             .spawn(move || {
                 let outcome = dxv::convert_resized(
                     &ffmpeg,
@@ -230,7 +231,7 @@ impl Converter {
                     |frames| progress.store(frames, Ordering::Relaxed),
                 )
                 .map(|summary| {
-                    format!(
+                    crate::trf!(
                         "DXV3 listo: {} · {}×{} · {} fotogramas · {:.1} MB",
                         output.display(),
                         summary.width,
@@ -258,7 +259,7 @@ impl Converter {
                         input: job.input,
                         output: job.output,
                         auto,
-                        result: Err(format!("no se pudo crear el hilo de conversión: {err}")),
+                        result: Err(crate::trf!("no se pudo crear el hilo de conversión: {err}")),
                     });
                 }
             }

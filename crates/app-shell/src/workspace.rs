@@ -5,6 +5,7 @@
 //! junto al resto de ajustes. No dibuja nada: la UI en [`crate::ui`] consulta
 //! este modelo cada fotograma.
 
+use crate::i18n::t;
 use eframe::egui::{Rect, pos2, vec2};
 use std::path::PathBuf;
 
@@ -31,12 +32,12 @@ impl Workspace {
 
     /// Etiqueta para la interfaz.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Classic => "Clásico",
-            Self::Mixer => "Mezclador",
-            Self::Tabs => "Pestañas",
-            Self::Free => "Libre",
+            Self::Classic => t("Clásico"),
+            Self::Mixer => t("Mezclador"),
+            Self::Tabs => t("Pestañas"),
+            Self::Free => t("Libre"),
         }
     }
 }
@@ -72,13 +73,13 @@ impl Block {
 
     /// Etiqueta para la interfaz.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Browser => "Navegador",
-            Self::Monitors => "Monitores",
-            Self::Grid => "Rejilla",
-            Self::Layers => "Capas",
-            Self::Resources => "Recursos",
+            Self::Browser => t("Navegador"),
+            Self::Monitors => t("Monitores"),
+            Self::Grid => t("Rejilla"),
+            Self::Layers => t("Capas"),
+            Self::Resources => t("Recursos"),
         }
     }
 }
@@ -542,12 +543,15 @@ mod tests {
         assert!(classic.monitors);
         assert_eq!(classic.browser_tab, BrowserTab::Equipment);
         assert_eq!(classic.dock_tab, DockTab::Layers);
-        assert_eq!(prefs.browser_last_dir.as_deref(), Some(Path::new("C:\\VJ")));
+        assert_eq!(
+            prefs.browser_last_dir.as_deref(),
+            Some(Path::new(t("C:\\VJ")))
+        );
     }
 
     #[test]
     fn empty_settings_give_default_sizes() {
-        let prefs: WorkspacePrefs = serde_json::from_str("{}").expect("prefs por defecto");
+        let prefs: WorkspacePrefs = serde_json::from_str(t("{}")).expect("prefs por defecto");
         assert_eq!(prefs.workspace, Workspace::Classic);
         assert_eq!(prefs.active_state().grid_h, 300.0);
         assert_eq!(prefs.active_state().browser_w, 286.0);
@@ -617,18 +621,18 @@ mod tests {
     fn recent_folders_dedupe_and_cap() {
         let mut prefs = WorkspacePrefs::default();
         for i in 0..10 {
-            prefs.push_recent(PathBuf::from(format!("C:\\VJ\\{i}")));
+            prefs.push_recent(PathBuf::from(crate::trf!("C:\\VJ\\{i}")));
         }
         assert_eq!(prefs.browser_recent.len(), MAX_RECENT);
-        assert_eq!(prefs.browser_recent[0], PathBuf::from("C:\\VJ\\9"));
-        prefs.push_recent(PathBuf::from("c:\\vj\\5"));
+        assert_eq!(prefs.browser_recent[0], PathBuf::from(t("C:\\VJ\\9")));
+        prefs.push_recent(PathBuf::from(t("c:\\vj\\5")));
         assert_eq!(prefs.browser_recent.len(), MAX_RECENT);
-        assert_eq!(prefs.browser_recent[0], PathBuf::from("c:\\vj\\5"));
+        assert_eq!(prefs.browser_recent[0], PathBuf::from(t("c:\\vj\\5")));
         assert_eq!(
             prefs
                 .browser_recent
                 .iter()
-                .filter(|p| p.to_string_lossy().eq_ignore_ascii_case("c:\\vj\\5"))
+                .filter(|p| p.to_string_lossy().eq_ignore_ascii_case(t("c:\\vj\\5")))
                 .count(),
             1
         );
@@ -644,7 +648,7 @@ mod tests {
 
     #[test]
     fn free_layout_adds_missing_blocks_after_load() {
-        let mut free: FreeLayout = serde_json::from_str("[]").expect("lista vacía");
+        let mut free: FreeLayout = serde_json::from_str(t("[]")).expect("lista vacía");
         free.open_missing();
         for block in Block::ALL {
             assert!(free.is_open(block));

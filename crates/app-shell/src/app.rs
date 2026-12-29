@@ -6,6 +6,7 @@
 use crate::engine::{self, Runtime};
 use crate::fs_browser::FsBrowser;
 use crate::gpu::GpuCompositor;
+use crate::i18n::{Language, t};
 use crate::media_cache::MediaBank;
 use crate::theme;
 use crate::ui;
@@ -145,12 +146,12 @@ impl MidiTarget {
     /// Etiqueta para la interfaz.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Crossfader => "Crossfader",
-            Self::Master => "Maestro",
-            Self::Layer1 => "Opacidad capa 1",
-            Self::Layer2 => "Opacidad capa 2",
-            Self::Layer3 => "Opacidad capa 3",
-            Self::Layer4 => "Opacidad capa 4",
+            Self::Crossfader => t("Crossfader"),
+            Self::Master => t("Maestro"),
+            Self::Layer1 => t("Opacidad capa 1"),
+            Self::Layer2 => t("Opacidad capa 2"),
+            Self::Layer3 => t("Opacidad capa 3"),
+            Self::Layer4 => t("Opacidad capa 4"),
         }
     }
 
@@ -261,6 +262,8 @@ pub struct OsvjApp {
 
     /// Preferencias de interfaz: disposición, paneles y tamaños.
     pub(crate) ui_prefs: crate::workspace::WorkspacePrefs,
+    /// Idioma activo de la interfaz.
+    pub(crate) language: Language,
     /// Si es falso, los ajustes no se escriben en disco (fixtures y pruebas).
     pub(crate) persist_settings: bool,
 
@@ -386,6 +389,8 @@ struct Settings {
     auto_dxv: bool,
     #[serde(default = "default_dxv_height")]
     dxv_height: u32,
+    #[serde(default)]
+    language: Option<Language>,
     #[serde(flatten)]
     ui: crate::workspace::WorkspacePrefs,
 }
@@ -412,7 +417,7 @@ fn default_osc_port() -> u16 {
 }
 
 fn default_dmx_target() -> String {
-    "127.0.0.1".to_owned()
+    t("127.0.0.1").to_owned()
 }
 
 impl Default for Settings {
@@ -430,6 +435,7 @@ impl Default for Settings {
             record_dir: String::new(),
             auto_dxv: default_auto_dxv(),
             dxv_height: default_dxv_height(),
+            language: None,
             ui: crate::workspace::WorkspacePrefs::default(),
         }
     }
@@ -469,6 +475,9 @@ impl OsvjApp {
     #[must_use]
     pub fn new(cc: &eframe::CreationContext<'_>, startup: Option<PathBuf>) -> Self {
         theme::apply(&cc.egui_ctx);
+        let settings = Settings::load();
+        let lang = settings.language.unwrap_or_else(Language::detect);
+        crate::i18n::set_language(lang);
 
         let mut from_file = None;
         if let Some(path) = startup.as_ref()
@@ -481,24 +490,24 @@ impl OsvjApp {
         }
         let (comp, project_path, status) = match from_file {
             Some((comp, path)) => {
-                let text = format!("Proyecto cargado: {}", comp.name);
+                let text = crate::trf!("Proyecto cargado: {}", comp.name);
                 (comp, path, text)
             }
             None => match project_format::load_autosave() {
                 Some(comp) => {
-                    let text = "Sesión anterior recuperada (autosave)".to_owned();
+                    let text = t("Sesión anterior recuperada (autosave)").to_owned();
                     (comp, None, text)
                 }
                 None => (
                     Composition::demo(),
                     None,
-                    "Demo lista · pulsa 1–8 para disparar columnas · espacio para el reloj"
+                    t("Demo lista · pulsa 1–8 para disparar columnas · espacio para el reloj")
                         .to_owned(),
                 ),
             },
         };
 
-        let mut app = Self::with_composition(comp, project_path, status, Settings::load());
+        let mut app = Self::with_composition(comp, project_path, status, settings);
         // Los proyectos antiguos pueden apuntar a MP4/H.264. Se optimizan a
         // DXV3 en segundo plano para que la reproducción no sature la CPU.
         if app.auto_dxv {
@@ -568,6 +577,7 @@ impl OsvjApp {
             project_path,
             dirty: false,
             ui_prefs: settings.ui.clone(),
+            language: crate::i18n::language(),
             persist_settings: true,
             tab: Tab::Composition,
             cell_rects: Vec::new(),
@@ -712,14 +722,14 @@ impl OsvjApp {
             Some(index) => match self.midi.connect(index) {
                 Ok(name) => {
                     self.midi_port = Some(name.clone());
-                    self.mark_status(format!("MIDI conectado: {name}"));
+                    self.mark_status(crate::trf!("MIDI conectado: {name}"));
                 }
                 Err(err) => self.mark_status(err),
             },
             None => {
                 self.midi.disconnect();
                 self.midi_port = None;
-                self.mark_status("MIDI desconectado");
+                self.mark_status(t("MIDI desconectado"));
             }
         }
         self.save_settings();
@@ -730,7 +740,7 @@ impl OsvjApp {
         self.midi.refresh_ports();
         self.midi_ports = self.midi.ports().to_vec();
         if self.midi_ports.is_empty() {
-            self.mark_status("No hay puertos MIDI disponibles");
+            self.mark_status(t("No hay puertos MIDI disponibles"));
         }
     }
 
@@ -739,12 +749,12 @@ impl OsvjApp {
         if self.osc.running() {
             self.osc.stop();
             self.osc_enabled = false;
-            self.mark_status("OSC detenido");
+            self.mark_status(t("OSC detenido"));
         } else {
             match self.osc.start(self.osc_port) {
                 Ok(()) => {
                     self.osc_enabled = true;
-                    self.mark_status(format!("OSC escuchando en UDP {}", self.osc_port));
+                    self.mark_status(crate::trf!("OSC escuchando en UDP {}", self.osc_port));
                 }
                 Err(err) => {
                     self.osc_enabled = false;
@@ -770,9 +780,10 @@ impl OsvjApp {
             match self.dmx.configure(&self.dmx_target, self.dmx_universe) {
                 Ok(()) => {
                     self.dmx_enabled = true;
-                    self.mark_status(format!(
+                    self.mark_status(crate::trf!(
                         "DMX Art-Net a {} · universo {}",
-                        self.dmx_target, self.dmx_universe
+                        self.dmx_target,
+                        self.dmx_universe
                     ));
                 }
                 Err(err) => {
@@ -783,7 +794,7 @@ impl OsvjApp {
         } else {
             self.dmx_enabled = false;
             self.dmx = dmx::ArtNetSender::new();
-            self.mark_status("DMX desactivado");
+            self.mark_status(t("DMX desactivado"));
         }
         self.save_settings();
     }
@@ -831,30 +842,30 @@ impl OsvjApp {
     /// Entra en modo aprendizaje: el siguiente CC se asocia al parámetro.
     pub(crate) fn start_midi_learn(&mut self, target: MidiTarget) {
         self.midi_learn = Some(target);
-        self.mark_status(format!(
+        self.mark_status(crate::trf!(
             "MIDI learn: mueve un control para asignarlo a {}",
-            target.label()
+            t(target.label())
         ));
     }
 
     /// Cancela el aprendizaje pendiente.
     pub(crate) fn cancel_midi_learn(&mut self) {
         self.midi_learn = None;
-        self.mark_status("MIDI learn cancelado");
+        self.mark_status(t("MIDI learn cancelado"));
     }
 
     /// Elimina la asociación de un controlador.
     pub(crate) fn remove_midi_binding(&mut self, controller: u8) {
         self.midi_bindings.retain(|b| b.controller != controller);
         self.save_settings();
-        self.mark_status(format!("Asociación CC{controller} eliminada"));
+        self.mark_status(crate::trf!("Asociación CC{controller} eliminada"));
     }
 
     /// Borra todas las asociaciones aprendidas.
     pub(crate) fn clear_midi_bindings(&mut self) {
         self.midi_bindings.clear();
         self.save_settings();
-        self.mark_status("Asociaciones MIDI borradas");
+        self.mark_status(t("Asociaciones MIDI borradas"));
     }
 
     fn apply_midi_event(&mut self, event: control_midi::MidiEvent) {
@@ -881,9 +892,9 @@ impl OsvjApp {
                     self.midi_bindings.push(MidiBinding { controller, target });
                     self.save_settings();
                     self.apply_midi_target(target, normalized);
-                    self.mark_status(format!(
+                    self.mark_status(crate::trf!(
                         "MIDI aprendido: CC{controller} → {}",
-                        target.label()
+                        t(target.label())
                     ));
                     return;
                 }
@@ -926,7 +937,7 @@ impl OsvjApp {
 
     fn apply_osc_message(&mut self, message: &control_osc::OscMessage) {
         let parts: Vec<&str> = message.address.trim_matches('/').split('/').collect();
-        if parts.first() != Some(&"osvj") {
+        if parts.first() != Some(&t("osvj")) {
             return;
         }
         let value = message.first().map_or(0.0, control_osc::OscArg::as_f32);
@@ -1009,7 +1020,7 @@ impl OsvjApp {
     #[must_use]
     pub(crate) fn recording_dir(&self) -> PathBuf {
         if self.record_dir.trim().is_empty() {
-            diagnostics::data_dir().join("grabaciones")
+            diagnostics::data_dir().join(t("grabaciones"))
         } else {
             PathBuf::from(self.record_dir.trim())
         }
@@ -1027,13 +1038,13 @@ impl OsvjApp {
             match self.recorder.stop() {
                 Some(path) => {
                     self.last_recording = Some(path.clone());
-                    self.mark_status(format!("Grabación guardada: {}", path.display()));
+                    self.mark_status(crate::trf!("Grabación guardada: {}", path.display()));
                 }
                 None => {
                     let error = self
                         .recorder
                         .error()
-                        .unwrap_or("grabación: no se pudo cerrar el archivo")
+                        .unwrap_or(t("grabación: no se pudo cerrar el archivo"))
                         .to_owned();
                     self.mark_status(error);
                 }
@@ -1049,7 +1060,7 @@ impl OsvjApp {
             .map_or(self.work_size, |output| (output.width, output.height));
         let path = self.recording_dir().join(recording_file_name());
         match self.recorder.start(&path, width, height, self.target_fps) {
-            Ok(()) => self.mark_status(format!(
+            Ok(()) => self.mark_status(crate::trf!(
                 "Grabando {width}×{height} a {} fps · {}",
                 self.target_fps.round(),
                 path.display()
@@ -1197,18 +1208,18 @@ impl OsvjApp {
         if ctx.input(|i| i.key_pressed(egui::Key::A)) {
             self.comp.autopilot.enabled = !self.comp.autopilot.enabled;
             let state = if self.comp.autopilot.enabled {
-                "Piloto automático activado"
+                t("Piloto automático activado")
             } else {
-                "Piloto automático desactivado"
+                t("Piloto automático desactivado")
             };
             self.mark_status(state);
         }
         if space {
             self.transport.toggle();
             let state = if self.transport.is_playing() {
-                "Reloj en marcha"
+                t("Reloj en marcha")
             } else {
-                "Reloj en pausa"
+                t("Reloj en pausa")
             };
             self.mark_status(state);
         }
@@ -1315,7 +1326,7 @@ impl OsvjApp {
             } else if let Some(source) = media_library::classify_path(&path) {
                 sources.push(source);
             } else {
-                self.mark_status(format!(
+                self.mark_status(crate::trf!(
                     "Formato no reconocido: {}",
                     path.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
@@ -1331,9 +1342,9 @@ impl OsvjApp {
         self.fullscreen = !self.fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         let text = if self.fullscreen {
-            "Pantalla completa · F11 o Esc para salir"
+            t("Pantalla completa · F11 o Esc para salir")
         } else {
-            "Ventana normal"
+            t("Ventana normal")
         };
         self.mark_status(text);
     }
@@ -1343,9 +1354,9 @@ impl OsvjApp {
         self.blackout = !self.blackout;
         self.needs_render = true;
         self.mark_status(if self.blackout {
-            "Salida en negro (B para volver)"
+            t("Salida en negro (B para volver)")
         } else {
-            "Salida restaurada"
+            t("Salida restaurada")
         });
     }
 
@@ -1362,9 +1373,9 @@ impl OsvjApp {
             now,
         );
         if let Some(err) = error {
-            self.mark_status(format!("No se pudo reproducir: {err}"));
+            self.mark_status(crate::trf!("No se pudo reproducir: {err}"));
         } else if self.runtime.pending.iter().any(|p| p.layer == layer) {
-            self.mark_status("Disparo en cola: entra en el siguiente tiempo fuerte");
+            self.mark_status(t("Disparo en cola: entra en el siguiente tiempo fuerte"));
         }
         self.needs_render = true;
     }
@@ -1381,9 +1392,9 @@ impl OsvjApp {
             now,
         );
         if let Some(err) = error {
-            self.mark_status(format!("No se pudo reproducir: {err}"));
+            self.mark_status(crate::trf!("No se pudo reproducir: {err}"));
         } else {
-            self.mark_status(format!("Columna {} disparada", column + 1));
+            self.mark_status(crate::trf!("Columna {} disparada", column + 1));
         }
         self.needs_render = true;
     }
@@ -1391,14 +1402,14 @@ impl OsvjApp {
     /// Detiene una capa.
     pub(crate) fn stop_layer(&mut self, layer: usize) {
         engine::clear_layer(&mut self.runtime, &mut self.bank, layer);
-        self.mark_status(format!("Capa {} detenida", layer + 1));
+        self.mark_status(crate::trf!("Capa {} detenida", layer + 1));
         self.needs_render = true;
     }
 
     /// Detiene todas las capas.
     pub(crate) fn stop_all(&mut self) {
         engine::clear_all(&mut self.runtime, &mut self.bank);
-        self.mark_status("Todas las capas detenidas");
+        self.mark_status(t("Todas las capas detenidas"));
         self.needs_render = true;
     }
 
@@ -1412,14 +1423,16 @@ impl OsvjApp {
 
         if let Some((layer, column)) = self.selected_cell {
             self.comp.set_clip(layer, column, Some(Clip::new(source)));
-            self.mark_status(format!(
+            self.mark_status(crate::trf!(
                 "«{name}» en capa {} · columna {}",
                 layer + 1,
                 column + 1
             ));
             self.needs_render = true;
         } else {
-            self.mark_status("Medio añadido. Selecciona una celda de la rejilla para usarlo.");
+            self.mark_status(t(
+                "Medio añadido. Selecciona una celda de la rejilla para usarlo.",
+            ));
         }
     }
 
@@ -1438,7 +1451,7 @@ impl OsvjApp {
             self.assign_source(MediaSource::Builtin(*kind));
             return;
         }
-        self.mark_status("Elige antes un medio o un generador en el navegador");
+        self.mark_status(t("Elige antes un medio o un generador en el navegador"));
     }
 
     /// Fija la selección del navegador y apunta la previsualización al panel.
@@ -1525,10 +1538,10 @@ impl OsvjApp {
             Some(layer) => self.bank.video_backend(layer),
             None => self.bank.preview_backend(),
         }?;
-        Some(if backend == "DXV" {
-            "DXV·GPU"
+        Some(if backend == t("DXV") {
+            t("DXV·GPU")
         } else {
-            "ffmpeg·CPU"
+            t("ffmpeg·CPU")
         })
     }
 
@@ -1547,10 +1560,10 @@ impl OsvjApp {
         match loaded {
             Err(err) => {
                 log::warn!("no se pudo cargar «{name}»: {err}");
-                self.mark_status(format!("No se pudo cargar «{name}»: {err}"));
+                self.mark_status(crate::trf!("No se pudo cargar «{name}»: {err}"));
             }
-            Ok(()) if added => self.mark_status(format!("«{name}» añadido a la biblioteca")),
-            Ok(()) => self.mark_status(format!("«{name}» ya estaba en la biblioteca")),
+            Ok(()) if added => self.mark_status(crate::trf!("«{name}» añadido a la biblioteca")),
+            Ok(()) => self.mark_status(crate::trf!("«{name}» ya estaba en la biblioteca")),
         }
     }
 
@@ -1569,7 +1582,7 @@ impl OsvjApp {
         if self.runtime.active.get(layer).copied().flatten() == Some(column) {
             self.stop_layer(layer);
         }
-        self.mark_status(format!(
+        self.mark_status(crate::trf!(
             "Celda vacía: capa {} · columna {}",
             layer + 1,
             column + 1
@@ -1593,7 +1606,7 @@ impl OsvjApp {
             .get(layer)
             .is_some_and(|l| l.clips.get(column).is_some());
         if !valid {
-            self.mark_status("Celda no válida para soltar el medio");
+            self.mark_status(t("Celda no válida para soltar el medio"));
             return;
         }
         let name = source.display_name();
@@ -1612,7 +1625,7 @@ impl OsvjApp {
             if self.runtime.active.get(layer).copied().flatten() == Some(column) {
                 engine::clear_layer(&mut self.runtime, &mut self.bank, layer);
             }
-            self.mark_status(format!(
+            self.mark_status(crate::trf!(
                 "«{name}» en capa {} · columna {}",
                 layer + 1,
                 column + 1
@@ -1650,7 +1663,7 @@ impl OsvjApp {
                     }
                     self.dirty = true;
                     self.needs_render = true;
-                    self.mark_status(format!(
+                    self.mark_status(crate::trf!(
                         "Clip intercambiado: capa {} · columna {} con capa {} · columna {}",
                         layer + 1,
                         column + 1,
@@ -1685,7 +1698,7 @@ impl OsvjApp {
         }
         self.select_browser_source(Some(first));
         self.dirty = true;
-        self.mark_status(format!(
+        self.mark_status(crate::trf!(
             "{count} medios importados · elige una celda o arrastra a la rejilla"
         ));
     }
@@ -1694,10 +1707,30 @@ impl OsvjApp {
     pub(crate) fn import_dialog(&mut self) {
         if let Some(files) = rfd::FileDialog::new()
             .add_filter(
-                "Medios (imagen, GIF, vídeo, audio)",
+                t("Medios (imagen, GIF, vídeo, audio)"),
                 &[
-                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "mp4", "mov", "mkv", "webm", "avi",
-                    "m4v", "mpg", "mpeg", "wmv", "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus",
+                    t("png"),
+                    t("jpg"),
+                    t("jpeg"),
+                    t("webp"),
+                    t("bmp"),
+                    t("gif"),
+                    t("mp4"),
+                    t("mov"),
+                    t("mkv"),
+                    t("webm"),
+                    t("avi"),
+                    t("m4v"),
+                    t("mpg"),
+                    t("mpeg"),
+                    t("wmv"),
+                    t("mp3"),
+                    t("wav"),
+                    t("flac"),
+                    t("ogg"),
+                    t("m4a"),
+                    t("aac"),
+                    t("opus"),
                 ],
             )
             .pick_files()
@@ -1753,7 +1786,7 @@ impl OsvjApp {
                     path.file_name().unwrap_or_default().to_string_lossy(),
                     output.display()
                 );
-                self.mark_status(format!(
+                self.mark_status(crate::trf!(
                     "Optimizando «{}» a DXV3 en segundo plano…",
                     source.display_name()
                 ));
@@ -1765,7 +1798,7 @@ impl OsvjApp {
                     "DXV3: no se pudo encolar {}: {err}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 );
-                self.mark_status(format!("No se pudo convertir a DXV3: {err}"));
+                self.mark_status(crate::trf!("No se pudo convertir a DXV3: {err}"));
             }
         }
     }
@@ -1782,7 +1815,7 @@ impl OsvjApp {
             || dxv::MovVideo::open(path).is_ok_and(|video| video.is_dxv())
         {
             self.dxv_checked.insert(path.to_path_buf(), true);
-            self.mark_status("Ese vídeo ya está en DXV3");
+            self.mark_status(t("Ese vídeo ya está en DXV3"));
             return;
         }
         self.dxv_failed.remove(path);
@@ -1791,7 +1824,7 @@ impl OsvjApp {
         if is_usable_dxv(&output) {
             self.replace_video_source(path, &output);
             self.dxv_checked.insert(output, true);
-            self.mark_status("DXV3 en caché reutilizado");
+            self.mark_status(t("DXV3 en caché reutilizado"));
             return;
         }
         self.pending_dxv.insert(path.to_path_buf());
@@ -1805,7 +1838,7 @@ impl OsvjApp {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 log::info!("DXV3: en cola manual «{name}» → {}", output.display());
-                self.mark_status(format!("Convirtiendo «{name}» a DXV3…"));
+                self.mark_status(crate::trf!("Convirtiendo «{name}» a DXV3…"));
             }
             Err(err) => {
                 self.pending_dxv.remove(path);
@@ -1814,7 +1847,7 @@ impl OsvjApp {
                     "DXV3: no se pudo encolar {}: {err}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 );
-                self.mark_status(format!("No se pudo convertir a DXV3: {err}"));
+                self.mark_status(crate::trf!("No se pudo convertir a DXV3: {err}"));
             }
         }
     }
@@ -1885,12 +1918,12 @@ impl OsvjApp {
             .selected_media
             .and_then(|index| self.comp.media.get(index))
         else {
-            self.mark_status("Selecciona un vídeo de la biblioteca para optimizarlo");
+            self.mark_status(t("Selecciona un vídeo de la biblioteca para optimizarlo"));
             return;
         };
         let source = entry.source.clone();
         let MediaSource::Video(path) = &source else {
-            self.mark_status("El medio seleccionado no es un vídeo");
+            self.mark_status(t("El medio seleccionado no es un vídeo"));
             return;
         };
         self.dxv_failed.remove(path);
@@ -1955,15 +1988,15 @@ impl OsvjApp {
 
     /// Nuevo proyecto de demostración.
     pub(crate) fn new_demo(&mut self) {
-        self.replace_project(Composition::demo(), None, "Nueva demo cargada");
+        self.replace_project(Composition::demo(), None, t("Nueva demo cargada"));
     }
 
     /// Nuevo proyecto vacío (cuatro capas sin clips).
     pub(crate) fn new_empty(&mut self) {
         self.replace_project(
-            Composition::empty("Sin título"),
+            Composition::empty(t("Sin título")),
             None,
-            "Proyecto vacío · importa medios con el navegador",
+            t("Proyecto vacío · importa medios con el navegador"),
         );
     }
 
@@ -2014,19 +2047,22 @@ impl OsvjApp {
         match project_format::load(&path) {
             Ok(comp) => {
                 let name = comp.name.clone();
-                self.replace_project(comp, Some(path), &format!("Proyecto cargado: {name}"));
+                self.replace_project(comp, Some(path), &crate::trf!("Proyecto cargado: {name}"));
                 self.dirty = false;
             }
-            Err(err) => self.mark_status(format!("No se pudo abrir el proyecto: {err}")),
+            Err(err) => self.mark_status(crate::trf!("No se pudo abrir el proyecto: {err}")),
         }
     }
 
     /// Diálogo de apertura de proyecto.
     pub(crate) fn open_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Proyecto OSVJ", &["osvj"])
-            .add_filter("Proyecto antiguo (Umbral)", &["umbral"])
-            .add_filter("Todos los proyectos", &["osvj", "umbral", "json"])
+            .add_filter(t("Proyecto OSVJ"), &[t("osvj")])
+            .add_filter(t("Proyecto antiguo (Umbral)"), &[t("umbral")])
+            .add_filter(
+                t("Todos los proyectos"),
+                &[t("osvj"), t("umbral"), t("json")],
+            )
             .pick_file()
         {
             self.load_project(path);
@@ -2036,9 +2072,9 @@ impl OsvjApp {
     /// Guarda el proyecto. Si `as_new`, pide ruta siempre.
     pub(crate) fn save(&mut self, as_new: bool) {
         let path = if as_new || self.project_path.is_none() {
-            let suggested = format!("{}.osvj", sanitize_file_name(&self.project_label()));
+            let suggested = crate::trf!("{}.osvj", sanitize_file_name(&self.project_label()));
             let picked = rfd::FileDialog::new()
-                .add_filter("Proyecto OSVJ", &["osvj"])
+                .add_filter(t("Proyecto OSVJ"), &[t("osvj")])
                 .set_file_name(suggested)
                 .save_file();
             let Some(mut path) = picked else { return };
@@ -2056,9 +2092,9 @@ impl OsvjApp {
                 self.comp.name = project_format::project_name(&path);
                 self.project_path = Some(path.clone());
                 self.dirty = false;
-                self.mark_status(format!("Guardado: {}", path.display()));
+                self.mark_status(crate::trf!("Guardado: {}", path.display()));
             }
-            Err(err) => self.mark_status(format!("No se pudo guardar: {err}")),
+            Err(err) => self.mark_status(crate::trf!("No se pudo guardar: {err}")),
         }
     }
 
@@ -2097,7 +2133,7 @@ impl OsvjApp {
             }
         }
         self.needs_render = true;
-        self.mark_status(format!("Resolución de trabajo: {}×{}", size.0, size.1));
+        self.mark_status(crate::trf!("Resolución de trabajo: {}×{}", size.0, size.1));
     }
 
     /// Cambia los fotogramas objetivo y guarda la preferencia.
@@ -2110,7 +2146,7 @@ impl OsvjApp {
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
         let mut app = Self::with_composition(
-            Composition::empty("pruebas"),
+            Composition::empty(t("pruebas")),
             None,
             String::new(),
             Settings::default(),
@@ -2136,9 +2172,21 @@ impl OsvjApp {
             record_dir: self.record_dir.clone(),
             auto_dxv: self.auto_dxv,
             dxv_height: self.converter.max_height,
+            language: Some(self.language),
             ui: self.ui_prefs.clone(),
         }
         .save();
+    }
+
+    /// Cambia el idioma de la interfaz y lo persiste.
+    pub(crate) fn set_language(&mut self, lang: Language) {
+        if self.language == lang {
+            return;
+        }
+        self.language = lang;
+        crate::i18n::set_language(lang);
+        self.needs_render = true;
+        self.save_settings();
     }
 
     /// Cambia de disposición y recuerda la elección.
@@ -2153,7 +2201,7 @@ impl OsvjApp {
             self.free_area = Rect::NOTHING;
         }
         self.needs_render = true;
-        self.mark_status(format!("Espacio: {}", workspace.label()));
+        self.mark_status(crate::trf!("Espacio: {}", t(workspace.label())));
         self.save_settings();
     }
 
@@ -2298,9 +2346,9 @@ impl OsvjApp {
                 }
             }
 
-            upload_frame(ctx, &mut self.frame_tex, "composicion", &self.frame);
+            upload_frame(ctx, &mut self.frame_tex, t("composicion"), &self.frame);
             for index in 0..self.canvases.len() {
-                let name = format!("salida-{index}");
+                let name = crate::trf!("salida-{index}");
                 let canvas = &self.canvases[index];
                 while self.out_tex.len() <= index {
                     self.out_tex.push(None);
@@ -2348,7 +2396,7 @@ impl OsvjApp {
         if frame.width == 0 || frame.height == 0 {
             return None;
         }
-        let key = format!("preview:{}", source.cache_key());
+        let key = crate::trf!("preview:{}", source.cache_key());
         if let Some((cached_key, cached_seq, texture)) = &mut self.preview_tex
             && *cached_key == key
         {
@@ -2397,7 +2445,7 @@ impl OsvjApp {
             [frame.width as usize, frame.height as usize],
             &frame.data,
         );
-        let tex = ctx.load_texture(format!("mini-{key}"), image, TextureOptions::LINEAR);
+        let tex = ctx.load_texture(crate::trf!("mini-{key}"), image, TextureOptions::LINEAR);
         let id = tex.id();
         self.thumb_tex.insert(key.clone(), tex);
         if matches!(source, MediaSource::Video(_)) {
@@ -2443,7 +2491,7 @@ fn recording_file_name() -> String {
     let hour = seconds_of_day / 3600;
     let minute = seconds_of_day % 3600 / 60;
     let second = seconds_of_day % 60;
-    format!("osvj-{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}.mp4")
+    crate::trf!("osvj-{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}.mp4")
 }
 
 /// Fecha civil (año, mes, día) a partir de días desde 1970-01-01.
@@ -2481,7 +2529,7 @@ fn sanitize_file_name(name: &str) -> String {
         .collect();
     out = out.trim().to_owned();
     if out.is_empty() {
-        out = "osvj".to_owned();
+        out = t("osvj").to_owned();
     }
     out
 }
@@ -2516,8 +2564,8 @@ fn converted_path(input: &Path) -> PathBuf {
         .map(|s| sanitize_file_name(&s.to_string_lossy()))
         .unwrap_or_else(|| "video".to_owned());
     data_dir()
-        .join("dxv")
-        .join(format!("{stem}-{hash:016x}.mov"))
+        .join(t("dxv"))
+        .join(crate::trf!("{stem}-{hash:016x}.mov"))
 }
 
 impl eframe::App for OsvjApp {
@@ -2546,7 +2594,7 @@ impl eframe::App for OsvjApp {
                         self.dxv_checked.insert(outcome.output.clone(), true);
                         log::info!("DXV3: {text}");
                         self.replace_video_source(&outcome.input, &outcome.output);
-                        self.mark_status(format!(
+                        self.mark_status(crate::trf!(
                             "«{}» optimizado a DXV3 · {text}",
                             outcome
                                 .input
@@ -2561,7 +2609,7 @@ impl eframe::App for OsvjApp {
                         let _ = self.bank.ensure(&source);
                         self.selected_media = Some(index);
                         self.dirty = true;
-                        self.mark_status(format!("{text} · añadido a la biblioteca"));
+                        self.mark_status(crate::trf!("{text} · añadido a la biblioteca"));
                     } else {
                         self.mark_status(text);
                     }
@@ -2578,10 +2626,10 @@ impl eframe::App for OsvjApp {
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_default()
                         );
-                        self.mark_status(format!("No se pudo optimizar a DXV3: {err}"));
+                        self.mark_status(crate::trf!("No se pudo optimizar a DXV3: {err}"));
                     } else {
                         log::warn!("DXV3: conversión manual fallida: {err}");
-                        self.mark_status(format!("Conversión DXV3: {err}"));
+                        self.mark_status(crate::trf!("Conversión DXV3: {err}"));
                     }
                 }
             }
@@ -2596,7 +2644,7 @@ impl eframe::App for OsvjApp {
                 now,
             );
             if let Some(err) = errors.first() {
-                self.mark_status(format!("Error al disparar: {err}"));
+                self.mark_status(crate::trf!("Error al disparar: {err}"));
             }
         } else if self.runtime.has_pending() {
             // El transporte está en pausa: los disparos en cola entran ya en
@@ -2604,7 +2652,7 @@ impl eframe::App for OsvjApp {
             let errors =
                 engine::fire_pending_now(&self.comp, &mut self.runtime, &mut self.bank, now);
             if let Some(err) = errors.first() {
-                self.mark_status(format!("Error al disparar: {err}"));
+                self.mark_status(crate::trf!("Error al disparar: {err}"));
             }
             self.needs_render = true;
         }
@@ -2617,9 +2665,9 @@ impl eframe::App for OsvjApp {
             now,
         ) {
             if let Some(err) = error {
-                self.mark_status(format!("Piloto automático: {err}"));
+                self.mark_status(crate::trf!("Piloto automático: {err}"));
             } else {
-                self.mark_status(format!("Piloto automático · columna {}", column + 1));
+                self.mark_status(crate::trf!("Piloto automático · columna {}", column + 1));
             }
             self.needs_render = true;
         }
@@ -2700,7 +2748,7 @@ mod tests {
 
     #[test]
     fn settings_without_dxv_fields_default_to_720() {
-        let settings: Settings = serde_json::from_str("{}").expect("ajustes por defecto");
+        let settings: Settings = serde_json::from_str(t("{}")).expect("ajustes por defecto");
         assert_eq!(settings.dxv_height, 720);
         assert!(!settings.auto_dxv);
     }
@@ -2712,7 +2760,7 @@ mod tests {
         assert_eq!(settings.ui.workspace, Workspace::Mixer);
         assert!(settings.ui.top_bar_collapsed);
         let value = serde_json::to_value(Settings::default()).expect("serializar");
-        assert_eq!(value["workspace"], "classic");
+        assert_eq!(value[t("workspace")], "classic");
     }
 
     #[test]
@@ -2796,7 +2844,7 @@ mod tests {
         let mut app = OsvjApp::for_test();
         app.preview_target = PreviewTarget::Cell;
         app.selected_cell = Some((0, 0));
-        app.select_browser_source(Some(MediaSource::Image("C:/x.png".into())));
+        app.select_browser_source(Some(MediaSource::Image(t("C:/x.png").into())));
         assert_eq!(app.preview_target, PreviewTarget::Browser);
         assert!(app.selected_browser.is_some());
         assert_eq!(
@@ -2813,7 +2861,7 @@ mod tests {
     #[test]
     fn selecting_builtin_sets_generator_and_clears_media() {
         let mut app = OsvjApp::for_test();
-        app.comp.add_media(MediaSource::Image("C:/x.png".into()));
+        app.comp.add_media(MediaSource::Image(t("C:/x.png").into()));
         app.selected_media = Some(0);
         let kind = project_model::BuiltinVisual::all()[1];
         app.select_browser_source(Some(MediaSource::Builtin(kind)));
@@ -2824,11 +2872,11 @@ mod tests {
     #[test]
     fn importing_unreadable_media_reports_the_failure() {
         let mut app = OsvjApp::for_test();
-        let source = MediaSource::Image("C:/no-existe-osvj.png".into());
+        let source = MediaSource::Image(t("C:/no-existe-osvj.png").into());
         app.import_browser_source(source.clone());
         assert_eq!(app.selected_browser, Some(source));
         assert!(
-            app.status.contains("No se pudo cargar"),
+            app.status.contains(t("No se pudo cargar")),
             "el error de carga debe verse, no perderse: {}",
             app.status
         );
@@ -2838,7 +2886,7 @@ mod tests {
     fn preview_source_follows_last_selection() {
         let mut app = OsvjApp::for_test();
         assert!(app.preview_source().is_none());
-        app.select_browser_source(Some(MediaSource::Image("C:/x.png".into())));
+        app.select_browser_source(Some(MediaSource::Image(t("C:/x.png").into())));
         assert!(app.preview_source().is_some());
         app.select_browser_source(None);
         assert!(app.preview_source().is_none());
@@ -2850,7 +2898,7 @@ mod tests {
     #[test]
     fn sync_preview_stops_when_hidden() {
         let mut app = OsvjApp::for_test();
-        app.select_browser_source(Some(MediaSource::Image("C:/x.png".into())));
+        app.select_browser_source(Some(MediaSource::Image(t("C:/x.png").into())));
         app.sync_preview(true);
         assert!(app.bank.preview_source_key().is_some());
         app.sync_preview(false);
@@ -2862,13 +2910,13 @@ mod tests {
         let mut app = OsvjApp::for_test();
         let active_before = app.runtime.active.clone();
         app.apply_drop_to_cell(
-            DndPayload::Browser(MediaSource::Image("C:/nueva.png".into())),
+            DndPayload::Browser(MediaSource::Image(t("C:/nueva.png").into())),
             (0, 2),
         );
         assert!(app.comp.clip(0, 2).is_some());
         assert_eq!(
             app.comp.clip(0, 2).map(|clip| clip.source.clone()),
-            Some(MediaSource::Image("C:/nueva.png".into()))
+            Some(MediaSource::Image(t("C:/nueva.png").into()))
         );
         assert_eq!(app.runtime.active, active_before);
         assert!(app.runtime.pending.is_empty());
@@ -2877,7 +2925,7 @@ mod tests {
     #[test]
     fn drop_outside_grid_does_nothing() {
         let mut comp = Composition::demo();
-        let payload = DndPayload::Browser(MediaSource::Image("C:/nueva.png".into()));
+        let payload = DndPayload::Browser(MediaSource::Image(t("C:/nueva.png").into()));
         assert!(!apply_drop(&mut comp, &payload, (99, 99)));
     }
 
@@ -2896,7 +2944,7 @@ mod tests {
         let mut app = OsvjApp::for_test();
         app.runtime.active[0] = Some(2);
         app.apply_drop_to_cell(
-            DndPayload::Browser(MediaSource::Image("C:/nueva.png".into())),
+            DndPayload::Browser(MediaSource::Image(t("C:/nueva.png").into())),
             (0, 2),
         );
         assert_eq!(
@@ -2944,13 +2992,13 @@ mod tests {
     fn import_paths_does_not_overwrite_selected_cell() {
         let mut app = OsvjApp::for_test();
         let before = app.comp.clip(0, 0).map(|c| c.name.clone());
-        app.import_paths(vec![PathBuf::from("C:/no-existe-osvj.png")]);
+        app.import_paths(vec![PathBuf::from(t("C:/no-existe-osvj.png"))]);
         assert_eq!(app.comp.clip(0, 0).map(|c| c.name.clone()), before);
         assert!(
             app.comp
                 .media
                 .iter()
-                .any(|m| m.source == MediaSource::Image("C:/no-existe-osvj.png".into()))
+                .any(|m| m.source == MediaSource::Image(t("C:/no-existe-osvj.png").into()))
         );
         assert!(app.selected_browser.is_some());
     }
@@ -2977,7 +3025,7 @@ mod tests {
     #[test]
     fn importing_existing_media_does_not_mark_dirty() {
         let mut app = OsvjApp::for_test();
-        let source = MediaSource::Image("C:/no-existe-osvj.png".into());
+        let source = MediaSource::Image(t("C:/no-existe-osvj.png").into());
         app.import_browser_source(source.clone());
         assert_eq!(app.selected_browser, Some(source.clone()));
         assert!(app.comp.media.iter().any(|m| m.source == source));

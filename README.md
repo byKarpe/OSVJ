@@ -1,5 +1,7 @@
 # OpenSource VJ · OSVJ
 
+**Español** | [English](README.en.md)
+
 **Mezclador audiovisual VJ en directo**, con motor en **Rust** y una nueva interfaz de escritorio de estilo **macOS moderno** construida sobre **Tauri 2 + Svelte 5 + TypeScript**.
 
 ![Rust](https://img.shields.io/badge/Rust-1.100+-000000?logo=rust&logoColor=white)
@@ -21,11 +23,12 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 | --- | --- | --- |
 | Interfaz | Tauri 2 + Svelte 5 + TypeScript | eframe / egui |
 | Estilo | Glass oscuro índigo/violeta, animaciones, splash | Tema Mac Seamless |
-| Estado | **v0.11 · base moderna en migración activa** | **v0.7 · motor completo** |
+| Estado | **v0.12 · base moderna en migración activa** | **v0.7 · motor completo** |
 | Sesión VJ | Biblioteca, monitores, lanzador 8 columnas × 4 capas, “Ahora sonando”, inspector | Composición GPU, audio, efectos, salidas, grabación, MIDI/OSC/DMX |
 
-### Novedades de la interfaz v0.11
+### Novedades de la interfaz v0.12
 
+- **Interfaz bilingüe Español / English:** selector `ES | EN` en la barra superior, detección del idioma del sistema al primer arranque y preferencia guardada. Disponible en OSVJ Desktop y OSVJ Clásico. La interfaz y los README están completamente en ambos idiomas.
 - **Selector de modo tras el splash:** al terminar la precarga la app pregunta si entrar en **Modo Estudio** (video, mapeo, DXV3) o **Modo LightShow** (consola DMX en vivo). Se puede cambiar de modo desde la barra superior o el menú.
 - **Modo LightShow (primera versión):**
   - universos DMX configurables con salida Art-Net multiuniverso de 512 canales;
@@ -47,7 +50,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Ajustes y convertidor** como paneles deslizantes de cristal integrados en el estudio, sin ventanas aparte.
 - **Backend Rust real:** el frontend consume los crates `project-model`, `project-format`, `media-library`, `video-io`, `dxv`, `output-mapping`, `render-graph` y `diagnostics` mediante comandos Tauri tipados y tareas en segundo plano (`spawn_blocking`).
 
-> La interfaz v0.11 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
+> La interfaz v0.12 es la nueva base visual y de producto. La conexión del compositor GPU en tiempo real, la reproducción de audio/vídeo y los controles MIDI/OSC/DMX/grabación del motor completo se están migrando desde `crates/app-shell`; esa app clásica sigue funcionando al 100 % mientras tanto.
 
 ## Motor y funcionalidades (OSVJ Clásico v0.7)
 
@@ -59,7 +62,7 @@ Proyecto independiente: no contiene código, activos ni formatos de terceros y n
 - **Control en directo:** MIDI con MIDI learn, OSC por UDP y Art-Net/DMX.
 - **Proyecto:** formato `.osvj` versionado, guardado atómico, autosave y `OSVJ.exe --selftest`.
 
-## Empezar con la nueva interfaz (v0.11)
+## Empezar con la nueva interfaz (v0.12)
 
 Requisitos: **Node.js 20+**, **Rust 1.85+** (el repo fija `1.100.0` en `rust-toolchain.toml`) y **WebView2** (incluido en Windows 11).
 
@@ -166,7 +169,7 @@ Reglas de dependencia en `docs/ARCHITECTURE.md`; presupuesto de rendimiento y m�
 
 ## Convenciones
 
-- Documentación de producto e interfaz en español; identificadores y comentarios de código en inglés cuando corresponde.
+- Documentación de producto e interfaz en español e inglés; identificadores y comentarios de código en inglés cuando corresponde.
 - `rustfmt` y `clippy -D warnings` sin excepciones locales; los `allow` se justifican en el sitio.
 - `unsafe` aislado y comentado.
 - Un cambio de esquema de proyecto sube `schema_version` y añade su migración con fixture.

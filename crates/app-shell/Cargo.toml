@@ -34,5 +34,6 @@ image.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sys-locale = "0.3"
 log.workspace = true
 

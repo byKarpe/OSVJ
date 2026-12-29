@@ -5,6 +5,7 @@
 //! medida que aparecen, así que la interfaz sigue respondiendo. El trabajo se
 //! cancela al cambiar la consulta o cerrar la aplicación.
 
+use crate::i18n::t;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -269,14 +270,14 @@ fn skip_directory(name: &std::ffi::OsStr) -> bool {
 
 fn search_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
+    if let Some(profile) = std::env::var_os(t("USERPROFILE")) {
         let profile = PathBuf::from(profile);
         if profile.is_dir() {
             roots.push(profile);
         }
     }
     for letter in b'A'..=b'Z' {
-        let root = PathBuf::from(format!("{}:\\", letter as char));
+        let root = PathBuf::from(crate::trf!("{}:\\", letter as char));
         if root.is_dir() {
             roots.push(root);
         }
@@ -290,26 +291,29 @@ mod tests {
 
     #[test]
     fn matches_media_names_case_insensitive() {
-        assert!(matches_name(Path::new("C:/videos/Boda.MP4"), "boda"));
-        assert!(matches_name(Path::new("C:/videos/boda.mp4"), "BODA"));
-        assert!(!matches_name(Path::new("C:/videos/boda.txt"), "boda"));
-        assert!(!matches_name(Path::new("C:/videos/boda.mp4"), "  "));
+        assert!(matches_name(Path::new(t("C:/videos/Boda.MP4")), t("boda")));
+        assert!(matches_name(Path::new(t("C:/videos/boda.mp4")), t("BODA")));
+        assert!(!matches_name(Path::new(t("C:/videos/boda.txt")), t("boda")));
+        assert!(!matches_name(Path::new(t("C:/videos/boda.mp4")), t("  ")));
     }
 
     #[test]
     fn rank_prefers_name_prefix_then_name_then_path() {
-        let prefix = rank_match("fue", "fuego.mp4", "C:\\x\\fuego.mp4").unwrap();
-        let contains = rank_match("fue", "mi-fuego.mp4", "C:\\x\\mi-fuego.mp4").unwrap();
-        let path = rank_match("fue", "otro.mp4", "C:\\fue\\otro.mp4").unwrap();
+        let prefix = rank_match(t("fue"), t("fuego.mp4"), t("C:\\x\\fuego.mp4")).unwrap();
+        let contains = rank_match(t("fue"), t("mi-fuego.mp4"), t("C:\\x\\mi-fuego.mp4")).unwrap();
+        let path = rank_match(t("fue"), t("otro.mp4"), t("C:\\fue\\otro.mp4")).unwrap();
         assert!(prefix < contains && contains < path);
-        assert_eq!(rank_match("zzz", "otro.mp4", "C:\\x\\otro.mp4"), None);
+        assert_eq!(
+            rank_match(t("zzz"), t("otro.mp4"), t("C:\\x\\otro.mp4")),
+            None
+        );
     }
 
     #[test]
     fn skips_system_directories() {
-        assert!(skip_directory(std::ffi::OsStr::new("Windows")));
-        assert!(skip_directory(std::ffi::OsStr::new("$Recycle.Bin")));
-        assert!(!skip_directory(std::ffi::OsStr::new("Vídeos")));
-        assert!(!skip_directory(std::ffi::OsStr::new("OneDrive")));
+        assert!(skip_directory(std::ffi::OsStr::new(t("Windows"))));
+        assert!(skip_directory(std::ffi::OsStr::new(t("$Recycle.Bin"))));
+        assert!(!skip_directory(std::ffi::OsStr::new(t("Vídeos"))));
+        assert!(!skip_directory(std::ffi::OsStr::new(t("OneDrive"))));
     }
 }

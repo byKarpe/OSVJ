@@ -14,6 +14,7 @@
 //! - La caché de miniaturas conserva como máximo [`MAX_THUMB_TEXTURES`] texturas
 //!   con orden LRU; los fallos no se reintentan.
 
+use crate::i18n::t;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,15 +79,15 @@ pub struct Root {
 #[must_use]
 pub fn system_roots() -> Vec<Root> {
     let mut roots = Vec::new();
-    if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+    if let Some(profile) = std::env::var_os(t("USERPROFILE")).map(PathBuf::from) {
         for (kind, label, folder) in [
-            (RootKind::Home, "Inicio", ""),
-            (RootKind::Desktop, "Escritorio", "Desktop"),
-            (RootKind::Documents, "Documentos", "Documents"),
-            (RootKind::Downloads, "Descargas", "Downloads"),
-            (RootKind::Pictures, "Imágenes", "Pictures"),
-            (RootKind::Videos, "Vídeos", "Videos"),
-            (RootKind::Music, "Música", "Music"),
+            (RootKind::Home, t("Inicio"), t("")),
+            (RootKind::Desktop, t("Escritorio"), t("Desktop")),
+            (RootKind::Documents, t("Documentos"), t("Documents")),
+            (RootKind::Downloads, t("Descargas"), t("Downloads")),
+            (RootKind::Pictures, t("Imágenes"), t("Pictures")),
+            (RootKind::Videos, t("Vídeos"), t("Videos")),
+            (RootKind::Music, t("Música"), t("Music")),
         ] {
             let path = if folder.is_empty() {
                 profile.clone()
@@ -103,10 +104,10 @@ pub fn system_roots() -> Vec<Root> {
         }
     }
     for letter in b'A'..=b'Z' {
-        let path = PathBuf::from(format!("{}:\\", letter as char));
+        let path = PathBuf::from(crate::trf!("{}:\\", letter as char));
         if path.is_dir() {
             roots.push(Root {
-                label: format!("{}:", letter as char),
+                label: crate::trf!("{}:", letter as char),
                 path,
                 kind: RootKind::Drive,
             });
@@ -183,8 +184,8 @@ impl FsBrowser {
     #[must_use]
     pub fn new(initial: Option<PathBuf>) -> Self {
         let start = initial
-            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("C:\\"));
+            .or_else(|| std::env::var_os(t("USERPROFILE")).map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from(t("C:\\")));
         let (roots_rx, roots_loading) = spawn_roots(start.clone());
         Self {
             current: start.clone(),
@@ -211,7 +212,7 @@ impl FsBrowser {
     /// Navega a `path` si es una carpeta; guarda la actual en el historial.
     pub fn navigate(&mut self, path: PathBuf) {
         if !path.is_dir() {
-            self.error = Some(format!("no es una carpeta: {}", path.display()));
+            self.error = Some(crate::trf!("no es una carpeta: {}", path.display()));
             return;
         }
         self.startup = false;
@@ -453,7 +454,7 @@ impl FsBrowser {
         self.scan = Some(receiver);
         self.loading = true;
         let spawned = std::thread::Builder::new()
-            .name("osvj-fs-scan".to_owned())
+            .name(t("osvj-fs-scan").to_owned())
             .spawn(move || {
                 let scan = scan_dir(&path, &cancel);
                 let _ = sender.send(ScanMsg {
@@ -464,7 +465,7 @@ impl FsBrowser {
                 });
             });
         if let Err(err) = spawned {
-            self.error = Some(format!("no se pudo crear el hilo de escaneo: {err}"));
+            self.error = Some(crate::trf!("no se pudo crear el hilo de escaneo: {err}"));
             self.loading = false;
             self.scan = None;
         }
@@ -598,7 +599,7 @@ struct RootsMsg {
 fn spawn_roots(start: PathBuf) -> (Receiver<RootsMsg>, bool) {
     let (sender, receiver) = mpsc::channel();
     let spawned = std::thread::Builder::new()
-        .name("osvj-fs-roots".to_owned())
+        .name(t("osvj-fs-roots").to_owned())
         .spawn(move || {
             let roots = system_roots();
             let fallback = if start.is_dir() {
@@ -641,7 +642,7 @@ fn scan_dir(dir: &Path, cancel: &AtomicBool) -> ScanResult {
             return ScanResult {
                 entries: Vec::new(),
                 truncated: false,
-                error: Some(format!("no se pudo abrir {}: {err}", dir.display())),
+                error: Some(crate::trf!("no se pudo abrir {}: {err}", dir.display())),
             };
         }
     };
@@ -899,7 +900,7 @@ fn upload(
     data: &[u8],
 ) -> egui::TextureHandle {
     let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], data);
-    let name = format!("osvj-thumb-{}-{}", key.path.display(), key.mtime);
+    let name = crate::trf!("osvj-thumb-{}-{}", key.path.display(), key.mtime);
     ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }
 
@@ -927,7 +928,7 @@ impl ThumbWorker {
         });
         let thread_shared = Arc::clone(&shared);
         let spawned = std::thread::Builder::new()
-            .name("osvj-thumbs".to_owned())
+            .name(t("osvj-thumbs").to_owned())
             .spawn(move || worker_loop(&thread_shared, &sender));
         match spawned {
             Ok(handle) => (
@@ -1033,7 +1034,7 @@ fn worker_loop(shared: &ThumbShared, sender: &mpsc::Sender<ThumbMsg>) {
 fn render_thumbnail(job: &ThumbJob, cancel: &AtomicBool) -> Result<(u32, u32, Vec<u8>), String> {
     if job.is_video {
         let ffmpeg = video_io::ffmpeg_path()
-            .ok_or_else(|| "ffmpeg no encontrado para la miniatura de vídeo".to_owned())?;
+            .ok_or_else(|| crate::trf!("ffmpeg no encontrado para la miniatura de vídeo"))?;
         return video_io::thumbnail_with(
             &ffmpeg,
             &job.key.path,
@@ -1043,10 +1044,10 @@ fn render_thumbnail(job: &ThumbJob, cancel: &AtomicBool) -> Result<(u32, u32, Ve
         );
     }
     if cancel.load(Ordering::Relaxed) {
-        return Err("miniatura cancelada".to_owned());
+        return Err(t("miniatura cancelada").to_owned());
     }
     let source = media_library::classify_path(&job.key.path)
-        .ok_or_else(|| format!("no es un medio reconocido: {}", job.key.path.display()))?;
+        .ok_or_else(|| crate::trf!("no es un medio reconocido: {}", job.key.path.display()))?;
     let frame = media_library::thumbnail(&source, THUMB_SIZE).map_err(|err| err.to_string())?;
     Ok((frame.width, frame.height, frame.data))
 }
@@ -1058,32 +1059,34 @@ mod tests {
     #[test]
     fn sorts_folders_first_then_name() {
         let mut entries = vec![
-            entry("b.mp4", false),
-            entry("A", true),
-            entry("a.mp4", false),
-            entry("B", true),
+            entry(t("b.mp4"), false),
+            entry(t("A"), true),
+            entry(t("a.mp4"), false),
+            entry(t("B"), true),
         ];
         sort_entries(&mut entries);
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["A", "B", "a.mp4", "b.mp4"]);
+        assert_eq!(names, [t("A"), t("B"), t("a.mp4"), t("b.mp4")]);
     }
 
     #[test]
     fn filters_case_insensitive() {
-        let mut browser =
-            FsBrowser::for_test(vec![entry("Boda.MP4", false), entry("otro.mp4", false)]);
-        browser.filter = "boda".to_owned();
+        let mut browser = FsBrowser::for_test(vec![
+            entry(t("Boda.MP4"), false),
+            entry(t("otro.mp4"), false),
+        ]);
+        browser.filter = t("boda").to_owned();
         assert_eq!(browser.visible_entries().len(), 1);
     }
 
     #[test]
     fn matching_filters_and_puts_folders_first() {
         let browser = FsBrowser::for_test(vec![
-            entry("fuego.mp4", false),
-            entry("Fuego", true),
-            entry("agua.mp4", false),
+            entry(t("fuego.mp4"), false),
+            entry(t("Fuego"), true),
+            entry(t("agua.mp4"), false),
         ]);
-        let hits = browser.matching("fue");
+        let hits = browser.matching(t("fue"));
         assert_eq!(hits.len(), 2);
         assert!(hits[0].is_dir);
     }
@@ -1091,7 +1094,7 @@ mod tests {
     #[test]
     fn crumbs_start_at_root() {
         let browser = FsBrowser::for_test(Vec::new());
-        let crumb = browser.crumb_for(Path::new("C:\\VJ\\Loops"));
+        let crumb = browser.crumb_for(Path::new(t("C:\\VJ\\Loops")));
         assert_eq!(crumb.first().map(|c| c.0.as_str()), Some("C:"));
         assert_eq!(crumb.last().map(|c| c.0.as_str()), Some("Loops"));
     }
@@ -1106,7 +1109,7 @@ mod tests {
 
     #[test]
     fn for_test_never_starts_background_work() {
-        let browser = FsBrowser::for_test(vec![entry("A", true)]);
+        let browser = FsBrowser::for_test(vec![entry(t("A"), true)]);
         assert!(!browser.is_loading());
         assert!(browser.entries().len() == 1);
         drop(browser);

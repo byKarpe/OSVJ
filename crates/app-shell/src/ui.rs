@@ -3,6 +3,7 @@
 //! La UI lee el estado de la aplicación y emite cambios; nunca posee estado de
 //! reproducción propio. Toda la interacción se resuelve en el hilo de UI.
 
+use crate::i18n::t;
 mod browser;
 mod free;
 mod grid;
@@ -13,6 +14,7 @@ mod output;
 
 use crate::app::{APP_NAME, APP_SHORT, APP_VERSION, DndPayload, OsvjApp, Tab};
 use crate::engine;
+use crate::i18n::Language;
 use crate::theme::{
     self, BG, CARD, GREEN, ORANGE, ORANGE_DIM, PANEL, STROKE, SUNKEN, TEXT, TEXT_DIM, TEXT_FAINT,
     YELLOW,
@@ -28,12 +30,12 @@ pub(crate) fn draw(app: &mut OsvjApp, ui: &mut Ui) {
     theme::draw_seamless_background(ui.painter(), ui.max_rect());
     theme::handle_window_resize(ui);
     // Franja superior integrada (Mac Seamless): semáforos, título y arrastre.
-    egui::Panel::top("franja-titulo")
+    egui::Panel::top(t("franja-titulo"))
         .exact_size(theme::TITLEBAR_HEIGHT)
         .resizable(false)
         .frame(Frame::NONE)
         .show(ui, |ui| {
-            theme::titlebar_drag_area(ui, "OpenSource VJ");
+            theme::titlebar_drag_area(ui, t("OpenSource VJ"));
         });
     // El escaneo avanza aunque el navegador esté plegado o en otra disposición:
     // `browser::content` no lo toca y solo lo llama este punto por fotograma.
@@ -110,7 +112,7 @@ fn dock_panel(app: &mut OsvjApp, ui: &mut Ui) {
     }
 
     let state = app.ui_prefs.active_state();
-    let response = egui::Panel::bottom(("dock", app.ui_prefs.workspace))
+    let response = egui::Panel::bottom((t("dock"), app.ui_prefs.workspace))
         .resizable(true)
         .default_size(state.dock_h)
         .size_range(170.0..=460.0)
@@ -166,9 +168,9 @@ fn block_tab(block: Block) -> DockTab {
 
 fn dock_label(tab: DockTab) -> &'static str {
     match tab {
-        DockTab::Grid => "Rejilla",
-        DockTab::Layers => "Capas",
-        DockTab::Resources => "Recursos",
+        DockTab::Grid => t("Rejilla"),
+        DockTab::Layers => t("Capas"),
+        DockTab::Resources => t("Recursos"),
     }
 }
 
@@ -261,9 +263,9 @@ pub(super) fn panel_header(ui: &mut Ui, title: &str, open: &mut bool) -> bool {
     let mut visible = *open;
     ui.horizontal(|ui| {
         let (arrow, tip) = if visible {
-            ("▾", "Plegar panel")
+            (t("▾"), t("Plegar panel"))
         } else {
-            ("▸", "Desplegar panel")
+            (t("▸"), t("Desplegar panel"))
         };
         if ui.small_button(arrow).on_hover_text(tip).clicked() {
             visible = !visible;
@@ -298,12 +300,35 @@ fn small_drag(
 // Barra superior y transporte
 // ---------------------------------------------------------------------------
 
+fn language_selector(app: &mut OsvjApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+        for lang in [Language::Es, Language::En] {
+            let active = app.language == lang;
+            let text = RichText::new(lang.badge())
+                .size(11.0)
+                .strong()
+                .color(if active { Color32::WHITE } else { TEXT_DIM });
+            let button = egui::Button::new(text)
+                .fill(if active {
+                    ORANGE
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 12)
+                })
+                .corner_radius(12);
+            if ui.add(button).on_hover_text("Idioma / Language").clicked() {
+                app.set_language(lang);
+            }
+        }
+    });
+}
+
 fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
     if app.ui_prefs.top_bar_collapsed {
         top_bar_collapsed(app, ui);
         return;
     }
-    egui::Panel::top("barra-superior")
+    egui::Panel::top(t("barra-superior"))
         .exact_size(80.0)
         .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6)))
         .show(ui, |ui| {
@@ -311,16 +336,16 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
 
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("OpenSource")
+                    RichText::new(t("OpenSource"))
                         .size(20.0)
                         .strong()
                         .color(ORANGE),
                 );
-                ui.label(RichText::new("VJ").size(20.0).color(TEXT));
+                ui.label(RichText::new(t("VJ")).size(20.0).color(TEXT));
                 ui.add_space(4.0);
                 chip(
                     ui,
-                    &format!("{APP_SHORT} · v{APP_VERSION}"),
+                    &crate::trf!("{APP_SHORT} · v{APP_VERSION}"),
                     TEXT_FAINT,
                     Color32::from_rgb(28, 28, 32),
                 );
@@ -334,34 +359,35 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
                 omnibox::bar(app, ui);
 
                 ui.add_space(8.0);
-                ui.label(RichText::new("Proyecto").size(11.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Proyecto")).size(11.0).color(TEXT_FAINT));
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut app.comp.name)
                         .desired_width(150.0)
                         .font(egui::TextStyle::Body),
                 );
-                edit.on_hover_text("Nombre del proyecto");
+                edit.on_hover_text(t("Nombre del proyecto"));
                 if app.dirty {
-                    chip(ui, "SIN GUARDAR", YELLOW, Color32::from_rgb(46, 38, 16));
+                    chip(ui, t("SIN GUARDAR"), YELLOW, Color32::from_rgb(46, 38, 16));
                 } else {
-                    chip(ui, "GUARDADO", TEXT_FAINT, Color32::from_rgb(26, 26, 30));
+                    chip(ui, t("GUARDADO"), TEXT_FAINT, Color32::from_rgb(26, 26, 30));
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .small_button("▴")
-                        .on_hover_text("Plegar barra superior")
+                        .small_button(t("▴"))
+                        .on_hover_text(t("Plegar barra superior"))
                         .clicked()
                     {
                         app.set_top_bar_collapsed(true);
                     }
-                    if theme::pill_button(ui, "Ajustes").clicked() {
+                    if theme::pill_button(ui, t("Ajustes")).clicked() {
                         app.show_settings = true;
                     }
-                    if theme::pill_button(ui, "Ayuda").clicked() {
+                    if theme::pill_button(ui, t("Ayuda")).clicked() {
                         app.show_help = true;
                     }
-                    let fps_text = format!("{:.0} FPS UI", app.fps);
+                    language_selector(app, ui);
+                    let fps_text = crate::trf!("{:.0} FPS UI", app.fps);
                     chip(
                         ui,
                         &fps_text,
@@ -374,37 +400,37 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 let playing = app.transport.is_playing();
-                let play_label = if playing { "Pausa" } else { "Reproducir" };
+                let play_label = if playing { t("Pausa") } else { t("Reproducir") };
                 if accent_button(ui, play_label).clicked() {
                     app.transport.toggle();
                 }
-                if ui.button("Detener reloj").clicked() {
+                if ui.button(t("Detener reloj")).clicked() {
                     app.transport.stop();
-                    app.mark_status("Reloj detenido en el compás 1");
+                    app.mark_status(t("Reloj detenido en el compás 1"));
                 }
 
                 beat_lamp(ui, app);
 
                 ui.separator();
 
-                ui.label(RichText::new("BPM").size(11.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("BPM")).size(11.0).color(TEXT_FAINT));
                 let dr = ui.add(
                     egui::DragValue::new(&mut app.comp.bpm)
                         .speed(0.5)
                         .range(40.0..=240.0)
                         .fixed_decimals(1),
                 );
-                dr.on_hover_text("Tempo del reloj musical");
-                if ui.button("TAP").on_hover_text("Marca el tempo con clics").clicked()
+                dr.on_hover_text(t("Tempo del reloj musical"));
+                if ui.button(t("TAP")).on_hover_text(t("Marca el tempo con clics")).clicked()
                     && let Some(bpm) = app.transport.tap(std::time::Instant::now())
                 {
                     app.comp.bpm = bpm;
                 }
 
-                ui.label(RichText::new("Cuantizar").size(11.0).color(TEXT_FAINT));
-                egui::ComboBox::from_id_salt("cuantizar")
+                ui.label(RichText::new(t("Cuantizar")).size(11.0).color(TEXT_FAINT));
+                egui::ComboBox::from_id_salt(t("cuantizar"))
                     .width(104.0)
-                    .selected_text(app.comp.quantize.label())
+                    .selected_text(t(app.comp.quantize.label()))
                     .show_ui(ui, |ui| {
                         for q in [
                             project_model::Quantize::Off,
@@ -412,7 +438,7 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
                             project_model::Quantize::Bar,
                             project_model::Quantize::TwoBars,
                         ] {
-                            ui.selectable_value(&mut app.comp.quantize, q, q.label());
+                            ui.selectable_value(&mut app.comp.quantize, q, t(q.label()));
                         }
                     });
 
@@ -421,24 +447,24 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
                 let within = beat % 4.0 + 1.0;
                 chip(
                     ui,
-                    &format!("Compás {bar} · {within:.2}"),
+                    &crate::trf!("Compás {bar} · {within:.2}"),
                     TEXT,
                     Color32::from_rgb(24, 24, 28),
                 );
 
                 ui.separator();
 
-                ui.label(RichText::new("Maestro").size(11.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Maestro")).size(11.0).color(TEXT_FAINT));
                 ui.add(
                     egui::Slider::new(&mut app.comp.master_opacity, 0.0..=1.0)
                         .show_value(false)
-                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                        .custom_formatter(|v, _| crate::trf!("{:.0}%", v * 100.0)),
                 )
-                .on_hover_text("Opacidad maestra de toda la composición");
+                .on_hover_text(t("Opacidad maestra de toda la composición"));
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if accent_button(ui, "Salida externa").on_hover_text(
-                        "Abre la salida seleccionada en una ventana aparte (F = pantalla completa)",
+                    if accent_button(ui, t("Salida externa")).on_hover_text(
+                        t("Abre la salida seleccionada en una ventana aparte (F = pantalla completa)"),
                     ).clicked()
                     {
                         let index = app.comp.selected_output;
@@ -447,15 +473,15 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
                             app.tab = Tab::Output;
                             app.needs_render = true;
                             ui.ctx().request_repaint();
-                            app.mark_status("Ventana de salida abierta · arrastra cortes en la pestaña Salida");
+                            app.mark_status(t("Ventana de salida abierta · arrastra cortes en la pestaña Salida"));
                         }
                     }
                     let recording = app.recorder.is_recording();
                     let record_label = if recording {
                         let elapsed = app.recorder.elapsed().as_secs();
-                        format!("■ Detener {:02}:{:02}", elapsed / 60, elapsed % 60)
+                        crate::trf!("■ Detener {:02}:{:02}", elapsed / 60, elapsed % 60)
                     } else {
-                        "● Grabar".to_owned()
+                        t("● Grabar").to_owned()
                     };
                     let record = ui.add(
                         egui::Button::new(
@@ -472,56 +498,56 @@ fn top_bar(app: &mut OsvjApp, ui: &mut Ui) {
                     );
                     if record
                         .on_hover_text(
-                            "Graba la primera salida (o la composición) a MP4 con ffmpeg",
+                            t("Graba la primera salida (o la composición) a MP4 con ffmpeg"),
                         )
                         .clicked()
                     {
                         app.toggle_recording();
                     }
-                    ui.label(RichText::new("XF").size(11.0).color(TEXT_FAINT));
+                    ui.label(RichText::new(t("XF")).size(11.0).color(TEXT_FAINT));
                     ui.add(
                         egui::Slider::new(&mut app.comp.crossfader, 0.0..=1.0)
                             .show_value(false)
                             .custom_formatter(|v, _| {
                                 if v < 0.5 {
-                                    format!("A {:.0}%", (1.0 - v) * 100.0)
+                                    crate::trf!("A {:.0}%", (1.0 - v) * 100.0)
                                 } else {
-                                    format!("B {:.0}%", v * 100.0)
+                                    crate::trf!("B {:.0}%", v * 100.0)
                                 }
                             }),
                     )
-                    .on_hover_text("Crossfader A/B: las capas marcadas A o B lo siguen");
-                    ui.label(RichText::new("B").size(11.0).color(TEXT_DIM));
-                    ui.label(RichText::new("A").size(11.0).color(TEXT_DIM));
+                    .on_hover_text(t("Crossfader A/B: las capas marcadas A o B lo siguen"));
+                    ui.label(RichText::new(t("B")).size(11.0).color(TEXT_DIM));
+                    ui.label(RichText::new(t("A")).size(11.0).color(TEXT_DIM));
                 });
             });
         });
 }
 
 fn top_bar_collapsed(app: &mut OsvjApp, ui: &mut Ui) {
-    egui::Panel::top("barra-superior")
+    egui::Panel::top(t("barra-superior"))
         .exact_size(40.0)
         .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 4)))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("OpenSource")
+                    RichText::new(t("OpenSource"))
                         .size(15.0)
                         .strong()
                         .color(ORANGE),
                 );
-                ui.label(RichText::new("VJ").size(15.0).color(TEXT));
+                ui.label(RichText::new(t("VJ")).size(15.0).color(TEXT));
                 chip(
                     ui,
-                    &format!("v{APP_VERSION}"),
+                    &crate::trf!("v{APP_VERSION}"),
                     TEXT_FAINT,
                     Color32::from_rgb(28, 28, 32),
                 );
                 ui.add_space(6.0);
 
                 let playing = app.transport.is_playing();
-                let play_label = if playing { "Pausa" } else { "Reproducir" };
+                let play_label = if playing { t("Pausa") } else { t("Reproducir") };
                 if accent_button(ui, play_label).clicked() {
                     app.transport.toggle();
                 }
@@ -534,13 +560,14 @@ fn top_bar_collapsed(app: &mut OsvjApp, ui: &mut Ui) {
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .small_button("▾")
-                        .on_hover_text("Desplegar barra superior")
+                        .small_button(t("▾"))
+                        .on_hover_text(t("Desplegar barra superior"))
                         .clicked()
                     {
                         app.set_top_bar_collapsed(false);
                     }
-                    let fps_text = format!("{:.0} FPS UI", app.fps);
+                    language_selector(app, ui);
+                    let fps_text = crate::trf!("{:.0} FPS UI", app.fps);
                     chip(
                         ui,
                         &fps_text,
@@ -565,7 +592,7 @@ enum RailIcon {
 
 /// Barra lateral transparente de 68 px con iconos y estado activo violeta.
 fn sidebar_rail(app: &mut OsvjApp, ui: &mut Ui) {
-    egui::Panel::left("barra-lateral")
+    egui::Panel::left(t("barra-lateral"))
         .resizable(false)
         .exact_size(theme::SIDEBAR_WIDTH)
         .frame(Frame::NONE.inner_margin(Margin::symmetric(0, 10)))
@@ -573,23 +600,23 @@ fn sidebar_rail(app: &mut OsvjApp, ui: &mut Ui) {
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
                 let browser = block_open(app, Block::Browser);
-                if rail_item(ui, RailIcon::Browser, "Navegador", browser) {
+                if rail_item(ui, RailIcon::Browser, t("Navegador"), browser) {
                     app.set_panel_open(Block::Browser, !browser);
                 }
                 let grid = block_open(app, Block::Grid);
-                if rail_item(ui, RailIcon::Grid, "Rejilla", grid) {
+                if rail_item(ui, RailIcon::Grid, t("Rejilla"), grid) {
                     app.set_panel_open(Block::Grid, !grid);
                 }
                 let layers = block_open(app, Block::Layers);
-                if rail_item(ui, RailIcon::Layers, "Capas", layers) {
+                if rail_item(ui, RailIcon::Layers, t("Capas"), layers) {
                     app.set_panel_open(Block::Layers, !layers);
                 }
                 let resources = block_open(app, Block::Resources);
-                if rail_item(ui, RailIcon::Resources, "Recursos", resources) {
+                if rail_item(ui, RailIcon::Resources, t("Recursos"), resources) {
                     app.set_panel_open(Block::Resources, !resources);
                 }
                 let monitors = block_open(app, Block::Monitors);
-                if rail_item(ui, RailIcon::Monitors, "Monitores", monitors) {
+                if rail_item(ui, RailIcon::Monitors, t("Monitores"), monitors) {
                     app.set_monitors(!monitors);
                 }
                 ui.add_space(8.0);
@@ -599,7 +626,7 @@ fn sidebar_rail(app: &mut OsvjApp, ui: &mut Ui) {
                     Stroke::new(1.0, theme::HAIRLINE),
                 );
                 ui.add_space(8.0);
-                if rail_item(ui, RailIcon::Settings, "Ajustes", app.show_settings) {
+                if rail_item(ui, RailIcon::Settings, t("Ajustes"), app.show_settings) {
                     app.show_settings = true;
                 }
             });
@@ -610,7 +637,7 @@ fn sidebar_rail(app: &mut OsvjApp, ui: &mut Ui) {
 /// vectorial, etiqueta y glow/indicador `#C04BFF` cuando está activo.
 fn rail_item(ui: &mut Ui, icon: RailIcon, label: &str, active: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(52.0, 54.0), Sense::click());
-    let id = egui::Id::unique(("rail-item", label));
+    let id = egui::Id::unique((t("rail-item"), label));
     let t = ui.ctx().animate_bool_with_time(id, response.hovered(), 0.2);
     let radius = CornerRadius::same(14);
     if active {
@@ -736,7 +763,7 @@ fn workspace_selector(app: &mut OsvjApp, ui: &mut Ui) {
         for workspace in Workspace::ALL {
             let selected = app.ui_prefs.workspace == workspace;
             if ui
-                .selectable_label(selected, RichText::new(workspace.label()).size(10.5))
+                .selectable_label(selected, RichText::new(t(workspace.label())).size(10.5))
                 .clicked()
                 && !selected
             {
@@ -747,22 +774,22 @@ fn workspace_selector(app: &mut OsvjApp, ui: &mut Ui) {
 }
 
 fn project_menu(app: &mut OsvjApp, ui: &mut Ui) {
-    ui.menu_button("Archivo", |ui| {
-        if ui.button("Nuevo").on_hover_text("Ctrl+N").clicked() {
+    ui.menu_button(t("Archivo"), |ui| {
+        if ui.button(t("Nuevo")).on_hover_text(t("Ctrl+N")).clicked() {
             app.new_demo();
             ui.close();
         }
-        if ui.button("Abrir…").on_hover_text("Ctrl+O").clicked() {
+        if ui.button(t("Abrir…")).on_hover_text(t("Ctrl+O")).clicked() {
             app.open_dialog();
             ui.close();
         }
-        if ui.button("Guardar").on_hover_text("Ctrl+S").clicked() {
+        if ui.button(t("Guardar")).on_hover_text(t("Ctrl+S")).clicked() {
             app.save(false);
             ui.close();
         }
         if ui
-            .button("Guardar como…")
-            .on_hover_text("Ctrl+Mayús+S")
+            .button(t("Guardar como…"))
+            .on_hover_text(t("Ctrl+Mayús+S"))
             .clicked()
         {
             app.save(true);
@@ -772,13 +799,13 @@ fn project_menu(app: &mut OsvjApp, ui: &mut Ui) {
 }
 
 fn panels_menu(app: &mut OsvjApp, ui: &mut Ui) {
-    ui.menu_button("Paneles", |ui| {
+    ui.menu_button(t("Paneles"), |ui| {
         for block in Block::ALL {
             let mut open = block_open(app, block);
             let label = if block == Block::Resources {
-                "Pie"
+                t("Pie")
             } else {
-                block.label()
+                t(block.label())
             };
             if ui.checkbox(&mut open, label).changed() {
                 if block == Block::Monitors {
@@ -791,10 +818,10 @@ fn panels_menu(app: &mut OsvjApp, ui: &mut Ui) {
 
         if app.ui_prefs.workspace == Workspace::Free {
             ui.separator();
-            ui.menu_button("Bloques", |ui| {
+            ui.menu_button(t("Bloques"), |ui| {
                 for block in Block::ALL {
                     let mut open = app.ui_prefs.free.is_open(block);
-                    if ui.checkbox(&mut open, block.label()).changed() {
+                    if ui.checkbox(&mut open, t(block.label())).changed() {
                         app.set_panel_open(block, open);
                     }
                 }
@@ -805,16 +832,16 @@ fn panels_menu(app: &mut OsvjApp, ui: &mut Ui) {
                     Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))
                 };
                 if ui
-                    .button("Mosaico")
-                    .on_hover_text("Recoloca los bloques sin reabrir los cerrados")
+                    .button(t("Mosaico"))
+                    .on_hover_text(t("Recoloca los bloques sin reabrir los cerrados"))
                     .clicked()
                 {
                     app.tile_free(area);
                     ui.close();
                 }
                 if ui
-                    .button("Restablecer")
-                    .on_hover_text("Mosaico original con todos los bloques abiertos")
+                    .button(t("Restablecer"))
+                    .on_hover_text(t("Mosaico original con todos los bloques abiertos"))
                     .clicked()
                 {
                     app.reset_free(area);
@@ -848,7 +875,7 @@ fn beat_lamp(ui: &mut Ui, app: &OsvjApp) {
 // ---------------------------------------------------------------------------
 
 fn status_bar(app: &mut OsvjApp, ui: &mut Ui) {
-    egui::Panel::bottom("estado")
+    egui::Panel::bottom(t("estado"))
         .exact_size(24.0)
         .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 3)))
         .show(ui, |ui| status_content(app, ui));
@@ -860,8 +887,8 @@ pub(super) fn status_content(app: &mut OsvjApp, ui: &mut Ui) {
         ui.label(RichText::new(&app.status).size(11.0).color(TEXT_DIM));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .small_button("Ajustes")
-                .on_hover_text("Resolución, FPS, control y rutas")
+                .small_button(t("Ajustes"))
+                .on_hover_text(t("Resolución, FPS, control y rutas"))
                 .clicked()
             {
                 app.show_settings = true;
@@ -869,44 +896,49 @@ pub(super) fn status_content(app: &mut OsvjApp, ui: &mut Ui) {
             if app.recorder.is_recording() {
                 chip(
                     ui,
-                    "REC",
+                    t("REC"),
                     Color32::from_rgb(255, 214, 210),
                     Color32::from_rgb(120, 32, 28),
                 );
             }
             if app.blackout {
-                chip(ui, "NEGRO", Color32::WHITE, Color32::from_rgb(52, 52, 60));
+                chip(
+                    ui,
+                    t("NEGRO"),
+                    Color32::WHITE,
+                    Color32::from_rgb(52, 52, 60),
+                );
             }
             if app.gpu.is_some() {
-                chip(ui, "GPU", GREEN, Color32::from_rgb(24, 40, 28));
+                chip(ui, t("GPU"), GREEN, Color32::from_rgb(24, 40, 28));
             }
             if app.comp.autopilot.enabled {
-                chip(ui, "AUTO", GREEN, Color32::from_rgb(24, 40, 28));
+                chip(ui, t("AUTO"), GREEN, Color32::from_rgb(24, 40, 28));
             }
             if app.midi_learn.is_some() {
-                chip(ui, "LEARN", YELLOW, Color32::from_rgb(46, 38, 16));
+                chip(ui, t("LEARN"), YELLOW, Color32::from_rgb(46, 38, 16));
             }
             if app.dmx_enabled {
-                chip(ui, "DMX", GREEN, Color32::from_rgb(24, 40, 28));
+                chip(ui, t("DMX"), GREEN, Color32::from_rgb(24, 40, 28));
             }
             if app.osc.running() {
                 chip(
                     ui,
-                    &format!("OSC {}", app.osc_port),
+                    &crate::trf!("OSC {}", app.osc_port),
                     GREEN,
                     Color32::from_rgb(24, 40, 28),
                 );
             }
             if app.midi_port.is_some() {
-                chip(ui, "MIDI", GREEN, Color32::from_rgb(24, 40, 28));
+                chip(ui, t("MIDI"), GREEN, Color32::from_rgb(24, 40, 28));
             }
             let ffmpeg = if video_io::is_available() {
-                "vídeo listo"
+                t("vídeo listo")
             } else {
-                "sin ffmpeg"
+                t("sin ffmpeg")
             };
             ui.label(
-                RichText::new(format!(
+                RichText::new(crate::trf!(
                     "{} · {}×{} · {} medios · {} clips · {} activa(s) · {} audio",
                     ffmpeg,
                     app.work_size.0,
@@ -928,7 +960,7 @@ pub(super) fn status_content(app: &mut OsvjApp, ui: &mut Ui) {
 // ---------------------------------------------------------------------------
 
 fn resource_bar(app: &mut OsvjApp, ui: &mut Ui) {
-    egui::Panel::bottom("recursos")
+    egui::Panel::bottom(t("recursos"))
         .exact_size(30.0)
         .frame(
             Frame::NONE
@@ -942,24 +974,24 @@ fn resource_bar(app: &mut OsvjApp, ui: &mut Ui) {
 pub(super) fn resources_content(app: &mut OsvjApp, ui: &mut Ui) {
     let usage = app.resources.usage();
     ui.horizontal_centered(|ui| {
-        ui.label(RichText::new("RECURSOS").size(9.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("RECURSOS")).size(9.0).color(TEXT_FAINT));
         ui.add_space(6.0);
 
-        ui.label(RichText::new("CPU").size(10.0).color(TEXT_DIM));
+        ui.label(RichText::new(t("CPU")).size(10.0).color(TEXT_DIM));
         ui.add(
             egui::ProgressBar::new(usage.cpu)
                 .desired_width(72.0)
                 .fill(resource_color(usage.cpu)),
         );
         ui.label(
-            RichText::new(format!("{:.0}%", usage.cpu * 100.0))
+            RichText::new(crate::trf!("{:.0}%", usage.cpu * 100.0))
                 .size(9.5)
                 .monospace()
                 .color(TEXT_DIM),
         );
 
         ui.separator();
-        ui.label(RichText::new("RAM").size(10.0).color(TEXT_DIM));
+        ui.label(RichText::new(t("RAM")).size(10.0).color(TEXT_DIM));
         ui.add(
             egui::ProgressBar::new(usage.ram_fraction())
                 .desired_width(88.0)
@@ -969,18 +1001,18 @@ pub(super) fn resources_content(app: &mut OsvjApp, ui: &mut Ui) {
             let used = usage.ram_used as f64 / 1_073_741_824.0;
             let total = usage.ram_total as f64 / 1_073_741_824.0;
             ui.label(
-                RichText::new(format!("{used:.1} / {total:.1} GB"))
+                RichText::new(crate::trf!("{used:.1} / {total:.1} GB"))
                     .size(9.5)
                     .monospace()
                     .color(TEXT_DIM),
             );
         } else {
-            ui.label(RichText::new("—").size(9.5).color(TEXT_FAINT));
+            ui.label(RichText::new(t("—")).size(9.5).color(TEXT_FAINT));
         }
 
         ui.separator();
         ui.label(
-            RichText::new(format!("{:.0} FPS UI", app.fps))
+            RichText::new(crate::trf!("{:.0} FPS UI", app.fps))
                 .size(9.5)
                 .monospace()
                 .color(if app.fps >= 45.0 { GREEN } else { YELLOW }),
@@ -994,32 +1026,32 @@ pub(super) fn resources_content(app: &mut OsvjApp, ui: &mut Ui) {
             TEXT_FAINT
         };
         ui.label(
-            RichText::new(format!("VÍDEO {:.0} FPS", app.video_fps))
+            RichText::new(crate::trf!("VÍDEO {:.0} FPS", app.video_fps))
                 .size(9.5)
                 .monospace()
                 .color(video_color),
         )
-        .on_hover_text(
+        .on_hover_text(t(
             "Fotogramas de vídeo que llegan de verdad a la composición, no los \
                      repintados de la interfaz",
-        );
+        ));
         if app.video_dropped > 0 {
             ui.label(
-                RichText::new(format!("{} descartes", app.video_dropped))
+                RichText::new(crate::trf!("{} descartes", app.video_dropped))
                     .size(9.5)
                     .monospace()
                     .color(YELLOW),
             )
-            .on_hover_text(
+            .on_hover_text(t(
                 "Fotogramas que el reproductor descartó porque la composición iba \
                          por detrás. Si sube, baja la resolución o el FPS objetivo",
-            );
+            ));
         }
 
         if let Some(name) = &app.gpu_name {
             ui.separator();
             ui.label(
-                RichText::new(format!("GPU · {}", ellipsize(name, 30)))
+                RichText::new(crate::trf!("GPU · {}", ellipsize(name, 30)))
                     .size(9.5)
                     .color(TEXT_DIM),
             )
@@ -1030,13 +1062,13 @@ pub(super) fn resources_content(app: &mut OsvjApp, ui: &mut Ui) {
             let active = app.runtime.active.iter().filter(|a| a.is_some()).count();
             let pending = app.runtime.pending.len();
             ui.label(
-                RichText::new(format!("{active} activa(s) · {pending} en cola"))
+                RichText::new(crate::trf!("{active} activa(s) · {pending} en cola"))
                     .size(9.5)
                     .color(TEXT_FAINT),
             );
             ui.separator();
             ui.label(
-                RichText::new(format!("{}×{}", app.work_size.0, app.work_size.1))
+                RichText::new(crate::trf!("{}×{}", app.work_size.0, app.work_size.1))
                     .size(9.5)
                     .monospace()
                     .color(TEXT_FAINT),
@@ -1064,7 +1096,7 @@ fn browser_panel(app: &mut OsvjApp, ui: &mut Ui) {
     let was_open = block_open(app, Block::Browser);
     let mut open = was_open;
     let state = app.ui_prefs.active_state();
-    let mut panel = egui::Panel::left(("navegador", app.ui_prefs.workspace, was_open));
+    let mut panel = egui::Panel::left((t("navegador"), app.ui_prefs.workspace, was_open));
     panel = if was_open {
         panel
             .resizable(true)
@@ -1081,7 +1113,7 @@ fn browser_panel(app: &mut OsvjApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, STROKE)),
         )
         .show(ui, |ui| {
-            let still_open = panel_header(ui, "Navegador", &mut open);
+            let still_open = panel_header(ui, t("Navegador"), &mut open);
             if still_open && was_open {
                 browser::content(app, ui);
             }
@@ -1114,7 +1146,7 @@ fn equipment_search(app: &mut OsvjApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("BUSCAR EN EL EQUIPO")
+                    RichText::new(t("BUSCAR EN EL EQUIPO"))
                         .size(9.5)
                         .color(TEXT_FAINT),
                 );
@@ -1122,22 +1154,22 @@ fn equipment_search(app: &mut OsvjApp, ui: &mut Ui) {
                     if app.search.is_busy() {
                         ui.spinner();
                     }
-                    if !app.search.query.is_empty() && ui.small_button("×").clicked() {
+                    if !app.search.query.is_empty() && ui.small_button(t("×")).clicked() {
                         app.search.query.clear();
                     }
                 });
             });
             ui.add(
                 egui::TextEdit::singleline(&mut app.search.query)
-                    .hint_text("Nombre del archivo, p. ej. boda")
+                    .hint_text(t("Nombre del archivo, p. ej. boda"))
                     .desired_width(f32::INFINITY),
             );
 
             if app.search.query.trim().is_empty() {
                 ui.label(
-                    RichText::new(
+                    RichText::new(t(
                         "Busca en el perfil y en todas las unidades, sin abrir carpetas.",
-                    )
+                    ))
                     .size(9.0)
                     .color(TEXT_FAINT),
                 );
@@ -1148,9 +1180,9 @@ fn equipment_search(app: &mut OsvjApp, ui: &mut Ui) {
             let count = app.search.results().len();
             ui.label(
                 RichText::new(if busy {
-                    format!("Buscando… {count} encontrado(s)")
+                    crate::trf!("Buscando… {count} encontrado(s)")
                 } else {
-                    format!("{count} resultado(s)")
+                    crate::trf!("{count} resultado(s)")
                 })
                 .size(9.0)
                 .color(TEXT_FAINT),
@@ -1165,7 +1197,7 @@ fn equipment_search(app: &mut OsvjApp, ui: &mut Ui) {
             let mut import_now = None;
             egui::ScrollArea::vertical()
                 .max_height(150.0)
-                .id_salt("resultados-busqueda")
+                .id_salt(t("resultados-busqueda"))
                 .show(ui, |ui| {
                     for path in results {
                         let name = path
@@ -1190,8 +1222,8 @@ fn equipment_search(app: &mut OsvjApp, ui: &mut Ui) {
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
-                                    .small_button("＋")
-                                    .on_hover_text("Añadir a la biblioteca")
+                                    .small_button(t("＋"))
+                                    .on_hover_text(t("Añadir a la biblioteca"))
                                     .clicked()
                                 {
                                     import_now = Some(path.clone());
@@ -1233,12 +1265,16 @@ fn clip_inspector(app: &mut OsvjApp, ui: &mut Ui) {
         .inner_margin(Margin::same(6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("CLIP EN CELDA").size(9.5).color(TEXT_FAINT));
+                ui.label(
+                    RichText::new(t("CLIP EN CELDA"))
+                        .size(9.5)
+                        .color(TEXT_FAINT),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("Disparar").clicked() {
+                    if ui.small_button(t("Disparar")).clicked() {
                         app.trigger_cell(layer, column);
                     }
-                    if ui.small_button("Vaciar").clicked() {
+                    if ui.small_button(t("Vaciar")).clicked() {
                         app.clear_cell(layer, column);
                     }
                 });
@@ -1247,7 +1283,7 @@ fn clip_inspector(app: &mut OsvjApp, ui: &mut Ui) {
                 .add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY))
                 .changed();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Velocidad").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Velocidad")).size(10.0).color(TEXT_FAINT));
                 changed |= ui
                     .add(
                         egui::Slider::new(&mut speed, 0.1..=4.0)
@@ -1256,7 +1292,7 @@ fn clip_inspector(app: &mut OsvjApp, ui: &mut Ui) {
                     )
                     .changed();
             });
-            changed |= ui.checkbox(&mut looping, "Repetir al acabar").changed();
+            changed |= ui.checkbox(&mut looping, t("Repetir al acabar")).changed();
         });
 
     if changed {
@@ -1310,7 +1346,7 @@ fn media_list(app: &mut OsvjApp, ui: &mut Ui) {
         ui.add_space(14.0);
         ui.label(
             RichText::new(
-                "La biblioteca está vacía.\nImporta imágenes, GIF, vídeo o audio, usa un generador o busca en el equipo.",
+                t("La biblioteca está vacía.\nImporta imágenes, GIF, vídeo o audio, usa un generador o busca en el equipo."),
             )
             .size(12.0)
             .color(TEXT_FAINT),
@@ -1321,7 +1357,7 @@ fn media_list(app: &mut OsvjApp, ui: &mut Ui) {
     if entries.is_empty() {
         ui.add_space(10.0);
         ui.label(
-            RichText::new("Ningún medio coincide con el filtro.")
+            RichText::new(t("Ningún medio coincide con el filtro."))
                 .size(11.0)
                 .color(TEXT_FAINT),
         );
@@ -1353,23 +1389,27 @@ fn media_list(app: &mut OsvjApp, ui: &mut Ui) {
                 ui.vertical(|ui| {
                     ui.label(RichText::new(ellipsize(&name, 26)).size(11.5).color(TEXT));
                     let kind = match source {
-                        project_model::MediaSource::Builtin(_) => "generador",
-                        project_model::MediaSource::Image(_) => "imagen",
-                        project_model::MediaSource::Animated(_) => "GIF animado",
-                        project_model::MediaSource::Sequence { .. } => "secuencia",
-                        project_model::MediaSource::Video(_) => "vídeo",
-                        project_model::MediaSource::Audio(_) => "audio",
+                        project_model::MediaSource::Builtin(_) => t("generador"),
+                        project_model::MediaSource::Image(_) => t("imagen"),
+                        project_model::MediaSource::Animated(_) => t("GIF animado"),
+                        project_model::MediaSource::Sequence { .. } => t("secuencia"),
+                        project_model::MediaSource::Video(_) => t("vídeo"),
+                        project_model::MediaSource::Audio(_) => t("audio"),
                     };
                     if app.bank.error(&source).is_some() {
-                        ui.label(RichText::new("no se pudo cargar").size(9.5).color(YELLOW));
+                        ui.label(
+                            RichText::new(t("no se pudo cargar"))
+                                .size(9.5)
+                                .color(YELLOW),
+                        );
                     } else {
                         ui.label(RichText::new(kind).size(9.5).color(TEXT_FAINT));
                     }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .small_button("Usar")
-                        .on_hover_text("Colocar en la celda activa")
+                        .small_button(t("Usar"))
+                        .on_hover_text(t("Colocar en la celda activa"))
                         .clicked()
                     {
                         use_now = true;
@@ -1380,7 +1420,7 @@ fn media_list(app: &mut OsvjApp, ui: &mut Ui) {
 
         let response = ui.interact(
             card.response.rect,
-            ui.scope_id().with(("medio", index)),
+            ui.scope_id().with((t("medio"), index)),
             Sense::click_and_drag(),
         );
         if response.drag_started() {
@@ -1396,16 +1436,16 @@ fn media_list(app: &mut OsvjApp, ui: &mut Ui) {
         response
             .on_hover_text(source.display_name())
             .context_menu(|ui| {
-                if ui.button("Usar en la celda seleccionada").clicked() {
+                if ui.button(t("Usar en la celda seleccionada")).clicked() {
                     let source = source.clone();
                     app.assign_source(source);
                     ui.close();
                 }
                 if let project_model::MediaSource::Video(path) = &source {
                     let label = if app.dxv_checked.get(path).copied().unwrap_or(false) {
-                        "Ya está en DXV3"
+                        t("Ya está en DXV3")
                     } else {
-                        "Convertir a DXV3"
+                        t("Convertir a DXV3")
                     };
                     if ui
                         .add_enabled(!app.pending_dxv.contains(path), egui::Button::new(label))
@@ -1445,9 +1485,9 @@ fn generator_list(app: &mut OsvjApp, ui: &mut Ui) {
                     ui.painter().image(id, thumb_rect, uv01(), Color32::WHITE);
                 }
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(kind.label()).size(12.0).color(TEXT));
+                    ui.label(RichText::new(t(kind.label())).size(12.0).color(TEXT));
                     ui.label(
-                        RichText::new("visual procedural · sin ficheros")
+                        RichText::new(t("visual procedural · sin ficheros"))
                             .size(9.5)
                             .color(TEXT_FAINT),
                     );
@@ -1457,7 +1497,7 @@ fn generator_list(app: &mut OsvjApp, ui: &mut Ui) {
 
         let response = ui.interact(
             card.response.rect,
-            ui.scope_id().with(("generador", index)),
+            ui.scope_id().with((t("generador"), index)),
             Sense::click_and_drag(),
         );
 
@@ -1472,7 +1512,7 @@ fn generator_list(app: &mut OsvjApp, ui: &mut Ui) {
             app.assign_source(source);
         }
         response.context_menu(|ui| {
-            if ui.button("Usar en la celda seleccionada").clicked() {
+            if ui.button(t("Usar en la celda seleccionada")).clicked() {
                 app.assign_source(project_model::MediaSource::Builtin(*kind));
                 ui.close();
             }
@@ -1509,7 +1549,7 @@ fn layer_card(app: &mut OsvjApp, ui: &mut Ui, index: usize, width: f32) {
                 ui.horizontal(|ui| {
                     let tag = ui.selectable_label(
                         selected,
-                        RichText::new(format!("C{}", index + 1)).strong(),
+                        RichText::new(crate::trf!("C{}", index + 1)).strong(),
                     );
                     if tag.clicked() {
                         app.selected_layer = index;
@@ -1527,16 +1567,16 @@ fn layer_card(app: &mut OsvjApp, ui: &mut Ui, index: usize, width: f32) {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .selectable_label(solo, "Solo")
-                            .on_hover_text("Escuchar solo esta capa")
+                            .selectable_label(solo, t("Solo"))
+                            .on_hover_text(t("Escuchar solo esta capa"))
                             .clicked()
                         {
                             app.runtime.solo = if solo { None } else { Some(index) };
                             app.needs_render = true;
                         }
                         if ui
-                            .selectable_label(visible, "Ver")
-                            .on_hover_text("Mostrar u ocultar la capa")
+                            .selectable_label(visible, t("Ver"))
+                            .on_hover_text(t("Mostrar u ocultar la capa"))
                             .clicked()
                         {
                             visible = !visible;
@@ -1545,7 +1585,7 @@ fn layer_card(app: &mut OsvjApp, ui: &mut Ui, index: usize, width: f32) {
                 });
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Opacidad").size(10.5).color(TEXT_FAINT));
+                    ui.label(RichText::new(t("Opacidad")).size(10.5).color(TEXT_FAINT));
                     ui.add(
                         egui::Slider::new(&mut opacity, 0.0..=1.0)
                             .show_value(true)
@@ -1554,26 +1594,26 @@ fn layer_card(app: &mut OsvjApp, ui: &mut Ui, index: usize, width: f32) {
                 });
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Mezcla").size(10.5).color(TEXT_FAINT));
-                    egui::ComboBox::from_id_salt(("mezcla", index))
+                    ui.label(RichText::new(t("Mezcla")).size(10.5).color(TEXT_FAINT));
+                    egui::ComboBox::from_id_salt((t("mezcla"), index))
                         .width(86.0)
-                        .selected_text(blend.label())
+                        .selected_text(t(blend.label()))
                         .show_ui(ui, |ui| {
                             for mode in project_model::BlendMode::all() {
-                                ui.selectable_value(&mut blend, mode, mode.label());
+                                ui.selectable_value(&mut blend, mode, t(mode.label()));
                             }
                         });
-                    ui.label(RichText::new("XF").size(10.5).color(TEXT_FAINT));
-                    egui::ComboBox::from_id_salt(("xf", index))
+                    ui.label(RichText::new(t("XF")).size(10.5).color(TEXT_FAINT));
+                    egui::ComboBox::from_id_salt((t("xf"), index))
                         .width(58.0)
-                        .selected_text(crossfade.label())
+                        .selected_text(t(crossfade.label()))
                         .show_ui(ui, |ui| {
                             for side in [
                                 project_model::CrossfaderSide::Off,
                                 project_model::CrossfaderSide::A,
                                 project_model::CrossfaderSide::B,
                             ] {
-                                ui.selectable_value(&mut crossfade, side, side.label());
+                                ui.selectable_value(&mut crossfade, side, t(side.label()));
                             }
                         });
                 });
@@ -1585,25 +1625,25 @@ fn layer_card(app: &mut OsvjApp, ui: &mut Ui, index: usize, width: f32) {
                         .map_or_else(|| "—".to_owned(), |c| ellipsize(&c.name, 15));
                     let color = if active.is_some() { GREEN } else { TEXT_FAINT };
                     ui.label(
-                        RichText::new(format!("Clip: {clip_name}"))
+                        RichText::new(crate::trf!("Clip: {clip_name}"))
                             .size(10.5)
                             .color(color),
                     );
                     if let Some(backend) = app.bank.video_backend(index) {
-                        let (text, tone) = if backend == "DXV" {
-                            ("DXV·GPU", GREEN)
+                        let (text, tone) = if backend == t("DXV") {
+                            (t("DXV·GPU"), GREEN)
                         } else {
-                            ("ffmpeg·CPU", YELLOW)
+                            (t("ffmpeg·CPU"), YELLOW)
                         };
                         chip(ui, text, tone, Color32::from_rgb(24, 24, 28));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Detener").clicked() {
+                        if ui.small_button(t("Detener")).clicked() {
                             app.stop_layer(index);
                         }
                         if ui
-                            .small_button("Detalles…")
-                            .on_hover_text("Transformación, transición, LFO, efectos y máscara")
+                            .small_button(t("Detalles…"))
+                            .on_hover_text(t("Transformación, transición, LFO, efectos y máscara"))
                             .clicked()
                         {
                             app.selected_layer = index;
@@ -1625,7 +1665,7 @@ fn layers_panel(app: &mut OsvjApp, ui: &mut Ui) {
     let was_open = block_open(app, Block::Layers);
     let mut open = was_open;
     let state = app.ui_prefs.active_state();
-    let mut panel = egui::Panel::bottom(("capas", app.ui_prefs.workspace, was_open));
+    let mut panel = egui::Panel::bottom((t("capas"), app.ui_prefs.workspace, was_open));
     panel = if was_open {
         panel
             .resizable(true)
@@ -1642,7 +1682,7 @@ fn layers_panel(app: &mut OsvjApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, STROKE)),
         )
         .show(ui, |ui| {
-            let still_open = panel_header(ui, "Capas", &mut open);
+            let still_open = panel_header(ui, t("Capas"), &mut open);
             if still_open && was_open {
                 layers_strip(app, ui);
             }
@@ -1667,7 +1707,7 @@ fn layers_column_panel(app: &mut OsvjApp, ui: &mut Ui) {
     let was_open = block_open(app, Block::Layers);
     let mut open = was_open;
     let state = app.ui_prefs.active_state();
-    let mut panel = egui::Panel::right(("capas-derecha", app.ui_prefs.workspace, was_open));
+    let mut panel = egui::Panel::right((t("capas-derecha"), app.ui_prefs.workspace, was_open));
     panel = if was_open {
         panel
             .resizable(true)
@@ -1684,7 +1724,7 @@ fn layers_column_panel(app: &mut OsvjApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, STROKE)),
         )
         .show(ui, |ui| {
-            let still_open = panel_header(ui, "Capas", &mut open);
+            let still_open = panel_header(ui, t("Capas"), &mut open);
             if still_open && was_open {
                 layers_column(app, ui);
             }
@@ -1709,7 +1749,7 @@ fn layers_column(app: &mut OsvjApp, ui: &mut Ui) {
     // Reserva el ancho de la barra de scroll para que la tarjeta no se recorte.
     let width = (ui.available_width() - 14.0).max(200.0);
     egui::ScrollArea::vertical()
-        .id_salt("capas-columna")
+        .id_salt(t("capas-columna"))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for index in 0..app.comp.layers.len() {
@@ -1737,7 +1777,7 @@ fn layer_details(app: &mut OsvjApp, ui: &mut Ui) {
         .selected_layer
         .min(app.comp.layers.len().saturating_sub(1));
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Nombre").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Nombre")).size(10.0).color(TEXT_FAINT));
         ui.add(
             egui::TextEdit::singleline(&mut app.comp.layers[index].name)
                 .desired_width(f32::INFINITY),
@@ -1756,38 +1796,44 @@ fn layer_details(app: &mut OsvjApp, ui: &mut Ui) {
 }
 
 fn transform_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
-    ui.label(theme::section("Transformación"));
+    ui.label(theme::section(t("Transformación")));
     let mut tr = app.comp.layers[index].transform;
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Pos").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Pos")).size(10.0).color(TEXT_FAINT));
         small_drag(
             ui,
             &mut tr.x,
             0.01,
             -1.0..=1.0,
-            "Desplazamiento horizontal (-1 a 1)",
+            t("Desplazamiento horizontal (-1 a 1)"),
         );
         small_drag(
             ui,
             &mut tr.y,
             0.01,
             -1.0..=1.0,
-            "Desplazamiento vertical (-1 a 1)",
+            t("Desplazamiento vertical (-1 a 1)"),
         );
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Escala").size(10.0).color(TEXT_FAINT));
-        small_drag(ui, &mut tr.scale, 0.01, 0.05..=4.0, "Escala del contenido");
-        ui.label(RichText::new("Giro").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Escala")).size(10.0).color(TEXT_FAINT));
+        small_drag(
+            ui,
+            &mut tr.scale,
+            0.01,
+            0.05..=4.0,
+            t("Escala del contenido"),
+        );
+        ui.label(RichText::new(t("Giro")).size(10.0).color(TEXT_FAINT));
         small_drag(
             ui,
             &mut tr.rotation,
             0.5,
             -180.0..=180.0,
-            "Rotación en grados",
+            t("Rotación en grados"),
         );
-        if ui.small_button("Restablecer").clicked() {
+        if ui.small_button(t("Restablecer")).clicked() {
             tr = project_model::TransformConfig::default();
         }
     });
@@ -1795,24 +1841,24 @@ fn transform_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
 }
 
 fn transition_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
-    ui.label(theme::section("Transición de clip"));
+    ui.label(theme::section(t("Transición de clip")));
     let mut transition = app.comp.layers[index].transition;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Duración").size(10.0).color(TEXT_FAINT));
+        ui.label(RichText::new(t("Duración")).size(10.0).color(TEXT_FAINT));
         small_drag(
             ui,
             &mut transition.duration,
             0.01,
             0.0..=10.0,
-            "Segundos de fundido al entrar un clip nuevo (0 = corte seco)",
+            t("Segundos de fundido al entrar un clip nuevo (0 = corte seco)"),
         );
-        ui.label(RichText::new("s").size(10.0).color(TEXT_FAINT));
-        egui::ComboBox::from_id_salt(("transicion-curva", index))
+        ui.label(RichText::new(t("s")).size(10.0).color(TEXT_FAINT));
+        egui::ComboBox::from_id_salt((t("transicion-curva"), index))
             .width(86.0)
-            .selected_text(transition.easing.label())
+            .selected_text(t(transition.easing.label()))
             .show_ui(ui, |ui| {
                 for easing in project_model::Easing::all() {
-                    ui.selectable_value(&mut transition.easing, easing, easing.label());
+                    ui.selectable_value(&mut transition.easing, easing, t(easing.label()));
                 }
             });
     });
@@ -1820,45 +1866,45 @@ fn transition_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
 }
 
 fn lfo_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
-    ui.label(theme::section("LFO sincronizado"));
+    ui.label(theme::section(t("LFO sincronizado")));
     let mut lfo = app.comp.layers[index].lfo;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Destino").size(10.0).color(TEXT_FAINT));
-        egui::ComboBox::from_id_salt(("lfo-destino", index))
+        ui.label(RichText::new(t("Destino")).size(10.0).color(TEXT_FAINT));
+        egui::ComboBox::from_id_salt((t("lfo-destino"), index))
             .width(116.0)
-            .selected_text(lfo.target.label())
+            .selected_text(t(lfo.target.label()))
             .show_ui(ui, |ui| {
                 for target in project_model::LfoTarget::all() {
-                    ui.selectable_value(&mut lfo.target, target, target.label());
+                    ui.selectable_value(&mut lfo.target, target, t(target.label()));
                 }
             });
         if lfo.target != project_model::LfoTarget::Off {
-            egui::ComboBox::from_id_salt(("lfo-onda", index))
+            egui::ComboBox::from_id_salt((t("lfo-onda"), index))
                 .width(96.0)
-                .selected_text(lfo.wave.label())
+                .selected_text(t(lfo.wave.label()))
                 .show_ui(ui, |ui| {
                     for wave in project_model::LfoWave::all() {
-                        ui.selectable_value(&mut lfo.wave, wave, wave.label());
+                        ui.selectable_value(&mut lfo.wave, wave, t(wave.label()));
                     }
                 });
         }
     });
     if lfo.target != project_model::LfoTarget::Off {
-        egui::Grid::new(("lfo-valores", index))
+        egui::Grid::new((t("lfo-valores"), index))
             .num_columns(2)
             .spacing([8.0, 3.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Periodo").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Periodo")).size(10.0).color(TEXT_FAINT));
                 ui.add(
                     egui::Slider::new(&mut lfo.rate_beats, 0.25..=32.0)
-                        .suffix(" beats")
+                        .suffix(t(" beats"))
                         .max_decimals(2),
                 );
                 ui.end_row();
-                ui.label(RichText::new("Profundidad").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Profundidad")).size(10.0).color(TEXT_FAINT));
                 ui.add(egui::Slider::new(&mut lfo.depth, 0.0..=1.0).max_decimals(2));
                 ui.end_row();
-                ui.label(RichText::new("Desfase").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Desfase")).size(10.0).color(TEXT_FAINT));
                 ui.add(egui::Slider::new(&mut lfo.phase, 0.0..=1.0).max_decimals(2));
                 ui.end_row();
             });
@@ -1867,39 +1913,39 @@ fn lfo_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
 }
 
 fn mask_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
-    ui.label(theme::section("Máscara"));
+    ui.label(theme::section(t("Máscara")));
     let mut mask = app.comp.layers[index].mask;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Forma").size(10.0).color(TEXT_FAINT));
-        egui::ComboBox::from_id_salt(("mascara", index))
+        ui.label(RichText::new(t("Forma")).size(10.0).color(TEXT_FAINT));
+        egui::ComboBox::from_id_salt((t("mascara"), index))
             .width(130.0)
-            .selected_text(mask.shape.label())
+            .selected_text(t(mask.shape.label()))
             .show_ui(ui, |ui| {
                 for shape in [
                     project_model::MaskShape::Off,
                     project_model::MaskShape::Rect,
                     project_model::MaskShape::Ellipse,
                 ] {
-                    ui.selectable_value(&mut mask.shape, shape, shape.label());
+                    ui.selectable_value(&mut mask.shape, shape, t(shape.label()));
                 }
             });
-        ui.checkbox(&mut mask.invert, "Invertir");
+        ui.checkbox(&mut mask.invert, t("Invertir"));
     });
     if mask.shape != project_model::MaskShape::Off {
-        egui::Grid::new(("mascara-valores", index))
+        egui::Grid::new((t("mascara-valores"), index))
             .num_columns(2)
             .spacing([8.0, 3.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Tamaño").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Tamaño")).size(10.0).color(TEXT_FAINT));
                 ui.add(egui::Slider::new(&mut mask.size, 0.05..=1.5).max_decimals(2));
                 ui.end_row();
-                ui.label(RichText::new("Borde").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Borde")).size(10.0).color(TEXT_FAINT));
                 ui.add(egui::Slider::new(&mut mask.feather, 0.0..=0.9).max_decimals(2));
                 ui.end_row();
-                ui.label(RichText::new("Centro X").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Centro X")).size(10.0).color(TEXT_FAINT));
                 ui.add(egui::Slider::new(&mut mask.x, 0.0..=1.0).max_decimals(2));
                 ui.end_row();
-                ui.label(RichText::new("Centro Y").size(10.0).color(TEXT_FAINT));
+                ui.label(RichText::new(t("Centro Y")).size(10.0).color(TEXT_FAINT));
                 ui.add(egui::Slider::new(&mut mask.y, 0.0..=1.0).max_decimals(2));
                 ui.end_row();
             });
@@ -1908,7 +1954,7 @@ fn mask_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
 }
 
 fn effects_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
-    ui.label(theme::section("Efectos por capa"));
+    ui.label(theme::section(t("Efectos por capa")));
     for slot in 0..app.comp.layers[index].effects.len() {
         let effect = &mut app.comp.layers[index].effects[slot];
         Frame::NONE
@@ -1917,14 +1963,14 @@ fn effects_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
             .inner_margin(Margin::same(5))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut effect.enabled, "");
+                    ui.checkbox(&mut effect.enabled, t(""));
                     let mut kind = effect.kind;
-                    egui::ComboBox::from_id_salt(("efecto", index, slot))
+                    egui::ComboBox::from_id_salt((t("efecto"), index, slot))
                         .width(146.0)
-                        .selected_text(effect.kind.label())
+                        .selected_text(t(effect.kind.label()))
                         .show_ui(ui, |ui| {
                             for candidate in project_model::EffectKind::all() {
-                                ui.selectable_value(&mut kind, candidate, candidate.label());
+                                ui.selectable_value(&mut kind, candidate, t(candidate.label()));
                             }
                         });
                     if kind != effect.kind {
@@ -1933,7 +1979,7 @@ fn effects_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Quitar").clicked() {
+                        if ui.small_button(t("Quitar")).clicked() {
                             effect.enabled = false;
                         }
                     });
@@ -1964,13 +2010,13 @@ fn effects_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
                     }
                     if kind == project_model::EffectKind::Plugin {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Preset").size(10.0).color(TEXT_FAINT));
+                            ui.label(RichText::new(t("Preset")).size(10.0).color(TEXT_FAINT));
                             let mut name = effect.plugin.clone().unwrap_or_default();
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut name)
                                         .desired_width(140.0)
-                                        .hint_text("mi-plugin"),
+                                        .hint_text(t("mi-plugin")),
                                 )
                                 .changed()
                             {
@@ -1983,10 +2029,10 @@ fn effects_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
                             }
                         });
                         ui.label(
-                            RichText::new(
+                            RichText::new(t(
                                 "Crea plugins/<preset>.json en la carpeta de datos (exposure, \
                                  contrast, saturation, tint, mix).",
-                            )
+                            ))
                             .size(9.0)
                             .color(TEXT_FAINT),
                         );
@@ -1995,9 +2041,9 @@ fn effects_editor(app: &mut OsvjApp, ui: &mut Ui, index: usize) {
             });
     }
     ui.label(
-        RichText::new(
+        RichText::new(t(
             "Dos ranuras por capa. El LFO puede modular el parámetro principal de cada ranura.",
-        )
+        ))
         .size(9.5)
         .color(TEXT_FAINT),
     );
@@ -2011,7 +2057,7 @@ fn clip_grid_panel(app: &mut OsvjApp, ui: &mut Ui) {
     let was_open = block_open(app, Block::Grid);
     let mut open = was_open;
     let state = app.ui_prefs.active_state();
-    let mut panel = egui::Panel::bottom(("rejilla", app.ui_prefs.workspace, was_open));
+    let mut panel = egui::Panel::bottom((t("rejilla"), app.ui_prefs.workspace, was_open));
     panel = if was_open {
         panel
             .resizable(true)
@@ -2028,7 +2074,7 @@ fn clip_grid_panel(app: &mut OsvjApp, ui: &mut Ui) {
                 .stroke(Stroke::new(1.0, STROKE)),
         )
         .show(ui, |ui| {
-            let still_open = panel_header(ui, "Rejilla", &mut open);
+            let still_open = panel_header(ui, t("Rejilla"), &mut open);
             if still_open && was_open {
                 grid::draw(app, ui);
             }
@@ -2062,8 +2108,8 @@ fn center(app: &mut OsvjApp, ui: &mut Ui) {
             } else {
                 ui.centered_and_justified(|ui| {
                     if ui
-                        .button("Mostrar monitores")
-                        .on_hover_text("Vuelve a mostrar la composición y el preview")
+                        .button(t("Mostrar monitores"))
+                        .on_hover_text(t("Vuelve a mostrar la composición y el preview"))
                         .clicked()
                     {
                         app.set_monitors(true);
@@ -2076,15 +2122,15 @@ fn center(app: &mut OsvjApp, ui: &mut Ui) {
 /// Barra de acciones, pestañas y monitores, sin `CentralPanel`.
 pub(super) fn monitors(app: &mut OsvjApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        tab_button(app, ui, Tab::Composition, "Composición");
-        tab_button(app, ui, Tab::Preview, "Preview / En vivo");
-        tab_button(app, ui, Tab::Output, "Salida / Mapeo");
+        tab_button(app, ui, Tab::Composition, t("Composición"));
+        tab_button(app, ui, Tab::Preview, t("Preview / En vivo"));
+        tab_button(app, ui, Tab::Output, t("Salida / Mapeo"));
         ui.separator();
 
         let blackout = app.blackout;
         if ui
-            .selectable_label(blackout, "Negro")
-            .on_hover_text("Apagón de salida sin detener clips (B)")
+            .selectable_label(blackout, t("Negro"))
+            .on_hover_text(t("Apagón de salida sin detener clips (B)"))
             .clicked()
         {
             app.toggle_blackout();
@@ -2092,29 +2138,32 @@ pub(super) fn monitors(app: &mut OsvjApp, ui: &mut Ui) {
 
         let mut autopilot = app.comp.autopilot.enabled;
         if ui
-            .selectable_label(autopilot, "Auto")
-            .on_hover_text("Piloto automático de columnas (A)")
+            .selectable_label(autopilot, t("Auto"))
+            .on_hover_text(t("Piloto automático de columnas (A)"))
             .clicked()
         {
             autopilot = !autopilot;
             app.comp.autopilot.enabled = autopilot;
             app.runtime.autopilot_next = None;
             app.mark_status(if autopilot {
-                "Piloto automático activado"
+                t("Piloto automático activado")
             } else {
-                "Piloto automático desactivado"
+                t("Piloto automático desactivado")
             });
         }
         if autopilot {
-            egui::ComboBox::from_id_salt("auto-intervalo")
+            egui::ComboBox::from_id_salt(t("auto-intervalo"))
                 .width(76.0)
-                .selected_text(format!("{:.0} beats", app.comp.autopilot.interval_beats))
+                .selected_text(crate::trf!(
+                    "{:.0} beats",
+                    app.comp.autopilot.interval_beats
+                ))
                 .show_ui(ui, |ui| {
                     for beats in [2.0_f64, 4.0, 8.0, 16.0, 32.0] {
                         if ui
                             .selectable_label(
                                 (app.comp.autopilot.interval_beats - beats).abs() < 0.5,
-                                format!("{beats:.0} beats"),
+                                crate::trf!("{beats:.0} beats"),
                             )
                             .clicked()
                         {
@@ -2123,16 +2172,16 @@ pub(super) fn monitors(app: &mut OsvjApp, ui: &mut Ui) {
                         }
                     }
                 });
-            ui.label(RichText::new("Orden").size(10.0).color(TEXT_FAINT));
-            egui::ComboBox::from_id_salt("auto-orden")
+            ui.label(RichText::new(t("Orden")).size(10.0).color(TEXT_FAINT));
+            egui::ComboBox::from_id_salt(t("auto-orden"))
                 .width(96.0)
-                .selected_text(app.comp.autopilot.mode.label())
+                .selected_text(t(app.comp.autopilot.mode.label()))
                 .show_ui(ui, |ui| {
                     for mode in [
                         project_model::AutopilotMode::Sequential,
                         project_model::AutopilotMode::Random,
                     ] {
-                        ui.selectable_value(&mut app.comp.autopilot.mode, mode, mode.label());
+                        ui.selectable_value(&mut app.comp.autopilot.mode, mode, t(mode.label()));
                     }
                 });
         }
@@ -2142,16 +2191,16 @@ pub(super) fn monitors(app: &mut OsvjApp, ui: &mut Ui) {
         if ui
             .selectable_label(
                 details,
-                format!("Capa {} · detalles", app.selected_layer + 1),
+                crate::trf!("Capa {} · detalles", app.selected_layer + 1),
             )
-            .on_hover_text("Transformación, transición, LFO, efectos y máscara")
+            .on_hover_text(t("Transformación, transición, LFO, efectos y máscara"))
             .clicked()
         {
             app.show_layer_details = !details;
         }
         if ui
-            .small_button("Parar todo")
-            .on_hover_text("Detiene todas las capas (Esc)")
+            .small_button(t("Parar todo"))
+            .on_hover_text(t("Detiene todas las capas (Esc)"))
             .clicked()
         {
             app.stop_all();
@@ -2160,15 +2209,15 @@ pub(super) fn monitors(app: &mut OsvjApp, ui: &mut Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if matches!(app.tab, Tab::Composition | Tab::Preview) {
                 if ui
-                    .button("Pantalla completa (F11)")
-                    .on_hover_text("Proyecta la ventana principal completa")
+                    .button(t("Pantalla completa (F11)"))
+                    .on_hover_text(t("Proyecta la ventana principal completa"))
                     .clicked()
                 {
                     app.toggle_fullscreen(ui.ctx());
                 }
                 chip(
                     ui,
-                    &format!(
+                    &crate::trf!(
                         "{} capas · {} columnas",
                         app.comp.layers.len(),
                         project_model::COLUMNS
@@ -2249,14 +2298,14 @@ fn draw_composition(app: &mut OsvjApp, ui: &mut Ui, rect: Rect) {
         painter.text(
             target.center() - vec2(0.0, 12.0),
             Align2::CENTER_CENTER,
-            "SIN SEÑAL",
+            t("SIN SEÑAL"),
             FontId::proportional(22.0),
             Color32::from_rgb(70, 70, 78),
         );
         painter.text(
             target.center() + vec2(0.0, 14.0),
             Align2::CENTER_CENTER,
-            "Pulsa una celda de la rejilla o las teclas 1–8",
+            t("Pulsa una celda de la rejilla o las teclas 1–8"),
             FontId::proportional(13.0),
             TEXT_FAINT,
         );
@@ -2266,7 +2315,7 @@ fn draw_composition(app: &mut OsvjApp, ui: &mut Ui, rect: Rect) {
     painter.text(
         target.left_top() + vec2(8.0, 6.0),
         Align2::LEFT_TOP,
-        format!("{} × {}", app.frame.width, app.frame.height),
+        crate::trf!("{} × {}", app.frame.width, app.frame.height),
         FontId::monospace(10.0),
         Color32::from_rgb(210, 210, 215),
     );
@@ -2274,14 +2323,14 @@ fn draw_composition(app: &mut OsvjApp, ui: &mut Ui, rect: Rect) {
     painter.text(
         target.left_top() + vec2(8.0, 20.0),
         Align2::LEFT_TOP,
-        format!("{active_count} capa(s) activa(s)"),
+        crate::trf!("{active_count} capa(s) activa(s)"),
         FontId::proportional(10.0),
         TEXT_DIM,
     );
     painter.text(
         target.right_top() + vec2(-8.0, 6.0),
         Align2::RIGHT_TOP,
-        format!("{:.0} UI · {:.0} vídeo", app.fps, app.video_fps),
+        crate::trf!("{:.0} UI · {:.0} vídeo", app.fps, app.video_fps),
         FontId::monospace(10.0),
         if app.video_fps >= 24.0 || app.video_fps < 1.0 {
             GREEN
@@ -2293,7 +2342,7 @@ fn draw_composition(app: &mut OsvjApp, ui: &mut Ui, rect: Rect) {
         painter.text(
             target.right_top() + vec2(-8.0, 20.0),
             Align2::RIGHT_TOP,
-            "disparo en cola",
+            t("disparo en cola"),
             FontId::proportional(10.0),
             YELLOW,
         );
@@ -2316,7 +2365,7 @@ fn draw_composition(app: &mut OsvjApp, ui: &mut Ui, rect: Rect) {
 fn auxiliary_panels(app: &mut OsvjApp, ui: &mut Ui) {
     if app.show_settings {
         let mut open = true;
-        drawer_panel(ui, "ajustes", "Ajustes", 460.0, &mut open, |ui| {
+        drawer_panel(ui, t("ajustes"), t("Ajustes"), 460.0, &mut open, |ui| {
             settings_content(app, ui);
         });
         if !open {
@@ -2325,7 +2374,7 @@ fn auxiliary_panels(app: &mut OsvjApp, ui: &mut Ui) {
     }
     if app.show_help {
         let mut open = true;
-        drawer_panel(ui, "ayuda", "Ayuda rápida", 560.0, &mut open, |ui| {
+        drawer_panel(ui, t("ayuda"), t("Ayuda rápida"), 560.0, &mut open, |ui| {
             help_content(app, ui);
         });
         if !open {
@@ -2334,8 +2383,8 @@ fn auxiliary_panels(app: &mut OsvjApp, ui: &mut Ui) {
     }
     if app.show_layer_details {
         let mut open = true;
-        let title = format!("Detalles · Capa {}", app.selected_layer + 1);
-        drawer_panel(ui, "detalles", &title, 380.0, &mut open, |ui| {
+        let title = crate::trf!("Detalles · Capa {}", app.selected_layer + 1);
+        drawer_panel(ui, t("detalles"), &title, 380.0, &mut open, |ui| {
             layer_details(app, ui);
         });
         if !open {
@@ -2354,7 +2403,7 @@ fn drawer_panel(
     add_contents: impl FnOnce(&mut Ui),
 ) {
     let max_width = (ui.ctx().viewport_rect().width() * 0.48).clamp(340.0, width);
-    egui::Panel::right(("panel-aux", id))
+    egui::Panel::right((t("panel-aux"), id))
         .resizable(false)
         .exact_size(max_width)
         .frame(
@@ -2366,7 +2415,7 @@ fn drawer_panel(
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).size(18.0).strong().color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::pill_button(ui, "Cerrar").clicked() {
+                    if theme::pill_button(ui, t("Cerrar")).clicked() {
                         *open = false;
                     }
                 });
@@ -2374,7 +2423,7 @@ fn drawer_panel(
             ui.add_space(4.0);
             ui.separator();
             egui::ScrollArea::vertical()
-                .id_salt(("panel-aux-scroll", id))
+                .id_salt((t("panel-aux-scroll"), id))
                 .auto_shrink([false, false])
                 .show(ui, add_contents);
         });
@@ -2382,64 +2431,91 @@ fn drawer_panel(
 
 fn help_content(app: &mut OsvjApp, ui: &mut Ui) {
     ui.label(
-        RichText::new("OpenSource VJ · mezclador de vídeo en directo")
+        RichText::new(t("OpenSource VJ · mezclador de vídeo en directo"))
             .strong()
             .size(15.0),
     );
     ui.label(
-        RichText::new(
+        RichText::new(t(
             "Cuatro capas, ocho columnas de clips, efectos en CPU y mapeo de salidas con cortes. \
              Está inspirado en el flujo de trabajo clásico de VJ, con identidad y motores propios.",
-        )
+        ))
         .size(12.0)
         .color(TEXT_DIM),
     );
     ui.separator();
 
-    ui.label(theme::section("Flujo de trabajo"));
+    ui.label(theme::section(t("Flujo de trabajo")));
     for line in [
-        "1. Importa con «Importar», arrastra ficheros o escribe en «Buscar en el equipo» para encontrar medios sin abrir carpetas.",
-        "2. La lista «Biblioteca» muestra los medios añadidos; doble clic para colocarlos en la celda activa.",
-        "3. Las capas están en la franja sobre la rejilla: volumen, mezcla, crossfader y «Detalles…» para lo avanzado.",
-        "4. El thumbnail de una celda lanza el clip; la franja del nombre solo lo selecciona para Preview.",
-        "5. Las teclas 1–8 disparan columnas completas; el reloj arranca con Espacio (nada suena solo).",
-        "6. La pestaña «Composición» muestra composición, preview y en vivo en paralelo; la barra inferior indica CPU, RAM, FPS y GPU.",
-        "7. Activa Transición y LFO en la capa seleccionada para fundidos y modulación al BPM.",
-        "8. «Auto» dispara columnas solo cada N beats; «Negro» hace un apagón instantáneo.",
-        "9. En «Preview / En vivo» abre la composición en otro monitor con su selector de pantalla.",
-        "10. En «Salida / Mapeo» crea cortes (rectángulo, elipse o esquinas redondeadas) y abre la salida.",
-        "11. Los vídeos que no son DXV3 se usan tal cual; conviértelos a DXV3 desde el clic derecho del medio o en Ajustes → Convertidor DXV3.",
+        t(
+            "1. Importa con «Importar», arrastra ficheros o escribe en «Buscar en el equipo» para encontrar medios sin abrir carpetas.",
+        ),
+        t(
+            "2. La lista «Biblioteca» muestra los medios añadidos; doble clic para colocarlos en la celda activa.",
+        ),
+        t(
+            "3. Las capas están en la franja sobre la rejilla: volumen, mezcla, crossfader y «Detalles…» para lo avanzado.",
+        ),
+        t(
+            "4. El thumbnail de una celda lanza el clip; la franja del nombre solo lo selecciona para Preview.",
+        ),
+        t(
+            "5. Las teclas 1–8 disparan columnas completas; el reloj arranca con Espacio (nada suena solo).",
+        ),
+        t(
+            "6. La pestaña «Composición» muestra composición, preview y en vivo en paralelo; la barra inferior indica CPU, RAM, FPS y GPU.",
+        ),
+        t("7. Activa Transición y LFO en la capa seleccionada para fundidos y modulación al BPM."),
+        t("8. «Auto» dispara columnas solo cada N beats; «Negro» hace un apagón instantáneo."),
+        t(
+            "9. En «Preview / En vivo» abre la composición en otro monitor con su selector de pantalla.",
+        ),
+        t(
+            "10. En «Salida / Mapeo» crea cortes (rectángulo, elipse o esquinas redondeadas) y abre la salida.",
+        ),
+        t(
+            "11. Los vídeos que no son DXV3 se usan tal cual; conviértelos a DXV3 desde el clic derecho del medio o en Ajustes → Convertidor DXV3.",
+        ),
     ] {
         ui.label(RichText::new(line).size(12.0));
     }
 
     ui.add_space(4.0);
-    ui.label(theme::section("Atajos"));
-    egui::Grid::new("tabla-atajos")
+    ui.label(theme::section(t("Atajos")));
+    egui::Grid::new(t("tabla-atajos"))
         .num_columns(2)
         .spacing([18.0, 3.0])
         .striped(true)
         .show(ui, |ui| {
             for (key, action) in [
-                ("Espacio", "Reproducir / pausar el reloj musical"),
-                ("1 – 8", "Disparar la columna completa"),
-                ("A", "Activar / desactivar el piloto automático"),
-                ("B", "Apagón de salida sin detener clips"),
-                ("Esc", "Cerrar ventanas y detener todas las capas"),
-                ("Ctrl+S", "Guardar proyecto"),
-                ("Ctrl+Mayús+S", "Guardar como…"),
-                ("Ctrl+O", "Abrir proyecto"),
-                ("Ctrl+N", "Nueva demo"),
-                ("R", "Empezar / terminar la grabación a MP4"),
-                ("H o F1", "Abrir la ayuda rápida"),
+                (t("Espacio"), t("Reproducir / pausar el reloj musical")),
+                (t("1 – 8"), t("Disparar la columna completa")),
+                (t("A"), t("Activar / desactivar el piloto automático")),
+                (t("B"), t("Apagón de salida sin detener clips")),
+                (t("Esc"), t("Cerrar ventanas y detener todas las capas")),
+                (t("Ctrl+S"), t("Guardar proyecto")),
+                (t("Ctrl+Mayús+S"), t("Guardar como…")),
+                (t("Ctrl+O"), t("Abrir proyecto")),
+                (t("Ctrl+N"), t("Nueva demo")),
+                (t("R"), t("Empezar / terminar la grabación a MP4")),
+                (t("H o F1"), t("Abrir la ayuda rápida")),
                 (
-                    "F2",
-                    "Ajustes y control (convertidor DXV3, MIDI, OSC, DMX, grabación)",
+                    t("F2"),
+                    t("Ajustes y control (convertidor DXV3, MIDI, OSC, DMX, grabación)"),
                 ),
-                ("F3", "Alternar Composición / Preview / Salida y mapeo"),
-                ("F11", "Pantalla completa de la ventana principal"),
-                ("F (ventana de salida)", "Pantalla completa de la salida"),
-                ("Esc (ventana de salida)", "Salir de pantalla completa"),
+                (
+                    t("F3"),
+                    t("Alternar Composición / Preview / Salida y mapeo"),
+                ),
+                (t("F11"), t("Pantalla completa de la ventana principal")),
+                (
+                    t("F (ventana de salida)"),
+                    t("Pantalla completa de la salida"),
+                ),
+                (
+                    t("Esc (ventana de salida)"),
+                    t("Salir de pantalla completa"),
+                ),
             ] {
                 ui.label(RichText::new(key).monospace().size(11.0).color(ORANGE));
                 ui.label(RichText::new(action).size(11.0));
@@ -2448,16 +2524,16 @@ fn help_content(app: &mut OsvjApp, ui: &mut Ui) {
         });
 
     ui.add_space(4.0);
-    ui.label(theme::section("Vídeo y formatos"));
+    ui.label(theme::section(t("Vídeo y formatos")));
     ui.label(
-        RichText::new(format!(
+        RichText::new(crate::trf!(
             "Vídeo: {}. Los DXV3 se reproducen en la GPU sin ffmpeg; el resto usa ffmpeg en \
              streaming (y puede convertirse a DXV3 manualmente). Audio: MP3, WAV, FLAC, OGG y M4A. \
              Imágenes: PNG, JPEG, WebP, BMP. Animaciones: GIF. Secuencias: carpeta de imágenes numeradas.",
             if video_io::is_available() {
-                "disponible"
+                t("disponible")
             } else {
-                "no encontrado (instala ffmpeg o define OSVJ_FFMPEG)"
+                t("no encontrado (instala ffmpeg o define OSVJ_FFMPEG)")
             }
         ))
         .size(11.5)
@@ -2465,17 +2541,17 @@ fn help_content(app: &mut OsvjApp, ui: &mut Ui) {
     );
 
     ui.add_space(4.0);
-    ui.label(theme::section("Alcance de esta versión"));
+    ui.label(theme::section(t("Alcance de esta versión")));
     ui.label(
         RichText::new(
-            "Incluye audio real con análisis de espectro, MIDI con learn, OSC, salida DMX por \
+            t("Incluye audio real con análisis de espectro, MIDI con learn, OSC, salida DMX por \
              Art-Net, grabación a MP4 con ffmpeg, corrección de perspectiva y formas de corte para \
              pantallas LED, selector de monitor por salida, pestaña Preview / En vivo, reproductor y \
              convertidor DXV3 con texturas comprimidas en GPU, máscaras de capa, transiciones con curva, \
              LFO sincronizado al BPM, piloto automático, 13 modos de mezcla y plugins declarativos. La \
              composición usa todos los núcleos y la presentación va por GPU; los DXV3 se decodifican en \
              la GPU y el resto con ffmpeg. NDI y los plugins con código nativo quedan fuera por licencia \
-             y seguridad.",
+             y seguridad."),
         )
         .size(11.0)
         .color(TEXT_FAINT),
@@ -2483,32 +2559,37 @@ fn help_content(app: &mut OsvjApp, ui: &mut Ui) {
 
     ui.separator();
     ui.horizontal(|ui| {
-        if accent_button(ui, "Cargar demo").clicked() {
+        if accent_button(ui, t("Cargar demo")).clicked() {
             app.new_demo();
         }
-        if ui.button("Proyecto vacío").clicked() {
+        if ui.button(t("Proyecto vacío")).clicked() {
             app.new_empty();
         }
-        if ui.button("Abrir proyecto…").clicked() {
+        if ui.button(t("Abrir proyecto…")).clicked() {
             app.open_dialog();
         }
-        if ui.button("Carpeta de datos").clicked() {
+        if ui.button(t("Carpeta de datos")).clicked() {
             let dir = crate::app::data_dir();
-            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+            let _ = std::process::Command::new(t("explorer")).arg(dir).spawn();
         }
     });
 }
 
 fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
-    ui.label(theme::section("Rendimiento"));
     ui.horizontal(|ui| {
-        ui.label("Resolución de trabajo");
+        ui.label(theme::section("Idioma / Language"));
+        language_selector(app, ui);
+    });
+    ui.separator();
+    ui.label(theme::section(t("Rendimiento")));
+    ui.horizontal(|ui| {
+        ui.label(t("Resolución de trabajo"));
         let current = app.work_size;
-        egui::ComboBox::from_id_salt("resolucion")
-            .selected_text(format!("{}×{}", current.0, current.1))
+        egui::ComboBox::from_id_salt(t("resolucion"))
+            .selected_text(crate::trf!("{}×{}", current.0, current.1))
             .show_ui(ui, |ui| {
                 for size in [(640, 360), (960, 540), (1280, 720), (1600, 900)] {
-                    let label = format!("{}×{}", size.0, size.1);
+                    let label = crate::trf!("{}×{}", size.0, size.1);
                     if ui.selectable_label(app.work_size == size, label).clicked() {
                         app.set_work_size(size);
                         app.needs_render = true;
@@ -2517,34 +2598,37 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
             });
     });
     ui.horizontal(|ui| {
-        ui.label("Fotogramas objetivo");
+        ui.label(t("Fotogramas objetivo"));
         for fps in [30.0_f32, 60.0, 90.0] {
             let selected = (app.target_fps - fps).abs() < 0.5;
-            if ui.selectable_label(selected, format!("{fps:.0}")).clicked() {
+            if ui
+                .selectable_label(selected, crate::trf!("{fps:.0}"))
+                .clicked()
+            {
                 app.set_target_fps(fps);
             }
         }
     });
     ui.label(
-        RichText::new("Baja la resolución si usas muchas capas con desenfoque.")
+        RichText::new(t("Baja la resolución si usas muchas capas con desenfoque."))
             .size(10.5)
             .color(TEXT_FAINT),
     );
 
     ui.separator();
-    ui.label(theme::section("Convertidor DXV3"));
+    ui.label(theme::section(t("Convertidor DXV3")));
     ui.label(
-        RichText::new(
+        RichText::new(t(
             "Convierte MP4, MOV, ProRes, H.264… a DXV3 (.mov). DXV3 es el códec de VJ por \
              excelencia: se decodifica mucho mejor y libera CPU para la composición.",
-        )
+        ))
         .size(10.5)
         .color(TEXT_FAINT),
     );
     if ui
         .checkbox(
             &mut app.auto_dxv,
-            "Convertir automáticamente los vídeos importados",
+            t("Convertir automáticamente los vídeos importados"),
         )
         .changed()
         && app.auto_dxv
@@ -2552,29 +2636,29 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         app.next_dxv_sweep = std::time::Instant::now();
     }
     ui.label(
-        RichText::new(
+        RichText::new(t(
             "La conversión se pausa mientras el reloj está en marcha o se graba, y sigue \
              sola al parar. Así no roba CPU al directo.",
-        )
+        ))
         .size(10.0)
         .color(TEXT_FAINT),
     );
     ui.horizontal(|ui| {
-        ui.label("Altura objetivo");
+        ui.label(t("Altura objetivo"));
         ui.add(
             egui::DragValue::new(&mut app.converter.max_height)
                 .range(0..=2160)
                 .speed(10.0)
                 .custom_formatter(|value, _| {
                     if value <= 0.0 {
-                        "original".to_owned()
+                        t("original").to_owned()
                     } else {
-                        format!("{} px", value as u32)
+                        crate::trf!("{} px", value as u32)
                     }
                 }),
         );
         ui.label(
-            RichText::new("(720 recomendado · 0 = original)")
+            RichText::new(t("(720 recomendado · 0 = original)"))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
@@ -2587,23 +2671,27 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 selected_video,
-                egui::Button::new("Optimizar el seleccionado"),
+                egui::Button::new(t("Optimizar el seleccionado")),
             )
-            .on_hover_text("Convierte ahora a DXV3 el vídeo elegido en la biblioteca")
+            .on_hover_text(t(
+                "Convierte ahora a DXV3 el vídeo elegido en la biblioteca",
+            ))
             .clicked()
         {
             app.optimize_selected();
         }
-        if !app.dxv_failed.is_empty() && ui.button("Reintentar fallidos").clicked() {
+        if !app.dxv_failed.is_empty() && ui.button(t("Reintentar fallidos")).clicked() {
             app.dxv_failed.clear();
             app.dxv_checked.clear();
             app.next_dxv_sweep = std::time::Instant::now();
-            app.mark_status("Se reintentará la optimización de los vídeos que fallaron");
+            app.mark_status(t(
+                "Se reintentará la optimización de los vídeos que fallaron",
+            ));
         }
     });
     if !app.dxv_failed.is_empty() {
         ui.label(
-            RichText::new(format!(
+            RichText::new(crate::trf!(
                 "{} vídeo(s) no se pudieron convertir. Revisa el log y reintenta.",
                 app.dxv_failed.len()
             ))
@@ -2613,49 +2701,62 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
     }
     if app.converter.queued() > 0 {
         ui.label(
-            RichText::new(format!("{} conversión(es) en cola", app.converter.queued()))
-                .size(10.5)
-                .color(YELLOW),
+            RichText::new(crate::trf!(
+                "{} conversión(es) en cola",
+                app.converter.queued()
+            ))
+            .size(10.5)
+            .color(YELLOW),
         );
     }
     ui.horizontal(|ui| {
-        ui.label("FPS");
+        ui.label(t("FPS"));
         ui.add(
             egui::DragValue::new(&mut app.converter.fps)
                 .range(1.0..=240.0)
                 .speed(1.0),
         );
-        ui.checkbox(&mut app.converter.dxt5, "Conservar alfa (DXT5)");
+        ui.checkbox(&mut app.converter.dxt5, t("Conservar alfa (DXT5)"));
         if app.converter.running {
             let frames = app
                 .converter
                 .progress
                 .load(std::sync::atomic::Ordering::Relaxed);
             ui.label(
-                RichText::new(format!(
+                RichText::new(crate::trf!(
                     "Convirtiendo… {frames} fotogramas · {:.0} s",
                     app.converter.elapsed()
                 ))
                 .size(10.5)
                 .color(YELLOW),
             );
-            if ui.button("Cancelar").clicked() {
+            if ui.button(t("Cancelar")).clicked() {
                 app.converter.cancel();
             }
-        } else if ui.button("Elegir vídeo…").clicked() {
+        } else if ui.button(t("Elegir vídeo…")).clicked() {
             if let Some(input) = rfd::FileDialog::new()
                 .add_filter(
-                    "Vídeo",
+                    t("Vídeo"),
                     &[
-                        "mp4", "mov", "mkv", "avi", "webm", "m4v", "wmv", "mxf", "mts",
+                        t("mp4"),
+                        t("mov"),
+                        t("mkv"),
+                        t("avi"),
+                        t("webm"),
+                        t("m4v"),
+                        t("wmv"),
+                        t("mxf"),
+                        t("mts"),
                     ],
                 )
                 .pick_file()
             {
                 let output = dxv::suggested_output(&input);
                 match app.converter.start(input, output.clone()) {
-                    Ok(()) => app.mark_status(format!("Convirtiendo a DXV3: {}", output.display())),
-                    Err(err) => app.mark_status(format!("DXV3: {err}")),
+                    Ok(()) => {
+                        app.mark_status(crate::trf!("Convirtiendo a DXV3: {}", output.display()))
+                    }
+                    Err(err) => app.mark_status(crate::trf!("DXV3: {err}")),
                 }
             }
         }
@@ -2664,26 +2765,26 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         && app.converter.running
     {
         ui.label(
-            RichText::new(format!("Destino: {}", output.display()))
+            RichText::new(crate::trf!("Destino: {}", output.display()))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
     }
 
     ui.separator();
-    ui.label(theme::section("Control en directo"));
+    ui.label(theme::section(t("Control en directo")));
     ui.horizontal(|ui| {
-        ui.label("MIDI");
+        ui.label(t("MIDI"));
         let selected = app
             .midi_port
             .clone()
-            .unwrap_or_else(|| "Sin MIDI".to_owned());
-        egui::ComboBox::from_id_salt("puerto-midi")
+            .unwrap_or_else(|| crate::trf!("Sin MIDI"));
+        egui::ComboBox::from_id_salt(t("puerto-midi"))
             .width(190.0)
             .selected_text(selected)
             .show_ui(ui, |ui| {
                 if ui
-                    .selectable_label(app.midi_port.is_none(), "Sin MIDI")
+                    .selectable_label(app.midi_port.is_none(), t("Sin MIDI"))
                     .clicked()
                 {
                     app.select_midi_port(None);
@@ -2696,38 +2797,38 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
                     }
                 }
             });
-        if ui.small_button("Actualizar").clicked() {
+        if ui.small_button(t("Actualizar")).clicked() {
             app.refresh_midi_ports();
         }
     });
     if let Some(last) = app.midi.last_message() {
         ui.label(
-            RichText::new(format!("Último MIDI: {last}"))
+            RichText::new(crate::trf!("Último MIDI: {last}"))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
     }
 
-    ui.label(theme::section("MIDI learn"));
+    ui.label(theme::section(t("MIDI learn")));
     if let Some(target) = app.midi_learn {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("Esperando CC para «{}»…", target.label()))
+                RichText::new(crate::trf!("Esperando CC para «{}»…", t(target.label())))
                     .size(10.5)
                     .color(YELLOW),
             );
-            if ui.small_button("Cancelar").clicked() {
+            if ui.small_button(t("Cancelar")).clicked() {
                 app.cancel_midi_learn();
             }
         });
     } else {
-        egui::Grid::new("midi-learn-objetivos")
+        egui::Grid::new(t("midi-learn-objetivos"))
             .num_columns(3)
             .spacing([6.0, 2.0])
             .show(ui, |ui| {
                 for target in crate::app::MidiTarget::all() {
                     if ui
-                        .small_button(format!("Aprender {}", target.label()))
+                        .small_button(crate::trf!("Aprender {}", t(target.label())))
                         .clicked()
                     {
                         app.start_midi_learn(target);
@@ -2741,32 +2842,35 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         for binding in bindings {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!(
+                    RichText::new(crate::trf!(
                         "CC{:<3} → {}",
                         binding.controller,
-                        binding.target.label()
+                        t(binding.target.label())
                     ))
                     .size(10.5)
                     .color(TEXT_DIM),
                 );
-                if ui.small_button("Quitar").clicked() {
+                if ui.small_button(t("Quitar")).clicked() {
                     app.remove_midi_binding(binding.controller);
                 }
             });
         }
-        if ui.small_button("Borrar todas las asociaciones").clicked() {
+        if ui
+            .small_button(t("Borrar todas las asociaciones"))
+            .clicked()
+        {
             app.clear_midi_bindings();
         }
     } else {
         ui.label(
-            RichText::new("Aún no hay asociaciones aprendidas.")
+            RichText::new(t("Aún no hay asociaciones aprendidas."))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
     }
 
     ui.horizontal(|ui| {
-        ui.label("OSC");
+        ui.label(t("OSC"));
         let mut port = app.osc_port;
         let response = ui.add(
             egui::DragValue::new(&mut port)
@@ -2777,22 +2881,22 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
             app.set_osc_port(port);
         }
         let label = if app.osc.running() {
-            "Detener OSC"
+            t("Detener OSC")
         } else {
-            "Iniciar OSC"
+            t("Iniciar OSC")
         };
         if ui.button(label).clicked() {
             app.toggle_osc();
         }
         ui.label(
-            RichText::new("UDP · /osvj/column/1 … /osvj/master")
+            RichText::new(t("UDP · /osvj/column/1 … /osvj/master"))
                 .size(9.5)
                 .color(TEXT_FAINT),
         );
     });
     if let Some(last) = app.osc.last_message() {
         ui.label(
-            RichText::new(format!("Último OSC: {last}"))
+            RichText::new(crate::trf!("Último OSC: {last}"))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
@@ -2800,20 +2904,20 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
 
     ui.horizontal(|ui| {
         let mut enabled = app.dmx_enabled;
-        if ui.checkbox(&mut enabled, "Art-Net").changed() {
+        if ui.checkbox(&mut enabled, t("Art-Net")).changed() {
             app.set_dmx_enabled(enabled);
         }
         let mut target = app.dmx_target.clone();
         let response = ui.add(
             egui::TextEdit::singleline(&mut target)
                 .desired_width(130.0)
-                .hint_text("IP o IP:puerto"),
+                .hint_text(t("IP o IP:puerto")),
         );
         if response.lost_focus() {
             let universe = app.dmx_universe;
             app.set_dmx_target(target, universe);
         }
-        ui.label("Universo");
+        ui.label(t("Universo"));
         let mut universe = app.dmx_universe;
         let response = ui.add(egui::DragValue::new(&mut universe).range(0..=32_767));
         if response.drag_stopped() || response.lost_focus() {
@@ -2823,7 +2927,7 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
     });
     if app.dmx_enabled {
         ui.label(
-            RichText::new(format!(
+            RichText::new(crate::trf!(
                 "Art-Net activo · {} paquete(s) · universo {}",
                 app.dmx.sent(),
                 app.dmx.universe()
@@ -2833,44 +2937,44 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         );
     }
     ui.label(
-        RichText::new(
+        RichText::new(t(
             "MIDI: notas 36–43 disparan columnas, CC1 crossfader, CC7 maestro, \
              CC10–13 opacidad de capas, CC64 play/pausa.",
-        )
+        ))
         .size(9.5)
         .color(TEXT_FAINT),
     );
 
     ui.separator();
-    ui.label(theme::section("Grabación"));
+    ui.label(theme::section(t("Grabación")));
     ui.label(
-        RichText::new(format!("Carpeta: {}", app.recording_dir().display()))
+        RichText::new(crate::trf!("Carpeta: {}", app.recording_dir().display()))
             .size(10.0)
             .color(TEXT_DIM),
     );
     ui.horizontal(|ui| {
         let label = if app.recorder.is_recording() {
-            "Detener grabación"
+            t("Detener grabación")
         } else {
-            "Grabar salida"
+            t("Grabar salida")
         };
         if accent_button(ui, label).clicked() {
             app.toggle_recording();
         }
-        if ui.button("Carpeta…").clicked()
+        if ui.button(t("Carpeta…")).clicked()
             && let Some(dir) = rfd::FileDialog::new().pick_folder()
         {
             app.set_recording_dir(dir.display().to_string());
         }
-        if ui.button("Abrir carpeta").clicked() {
-            let _ = std::process::Command::new("explorer")
+        if ui.button(t("Abrir carpeta")).clicked() {
+            let _ = std::process::Command::new(t("explorer"))
                 .arg(app.recording_dir())
                 .spawn();
         }
     });
     if app.recorder.is_recording() {
         ui.label(
-            RichText::new(format!(
+            RichText::new(crate::trf!(
                 "Grabando {:.0} fps · {} frames · {:.1} s",
                 app.recorder.fps(),
                 app.recorder.frames(),
@@ -2881,40 +2985,40 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         );
     } else if let Some(path) = &app.last_recording {
         ui.label(
-            RichText::new(format!("Última: {}", path.display()))
+            RichText::new(crate::trf!("Última: {}", path.display()))
                 .size(10.0)
                 .color(TEXT_FAINT),
         );
     }
 
     ui.separator();
-    ui.label(theme::section("Rutas y diagnóstico"));
+    ui.label(theme::section(t("Rutas y diagnóstico")));
     ui.label(
-        RichText::new(format!(
+        RichText::new(crate::trf!(
             "Log: {}\nAutosave: {}\nffmpeg: {}",
             diagnostics::log_path().display(),
             diagnostics::autosave_path().display(),
             video_io::ffmpeg_path()
-                .map_or_else(|| "no encontrado".to_owned(), |p| p.display().to_string())
+                .map_or_else(|| crate::trf!("no encontrado"), |p| p.display().to_string())
         ))
         .size(10.5)
         .color(TEXT_DIM),
     );
     ui.horizontal(|ui| {
-        if ui.button("Abrir carpeta de datos").clicked() {
-            let _ = std::process::Command::new("explorer")
+        if ui.button(t("Abrir carpeta de datos")).clicked() {
+            let _ = std::process::Command::new(t("explorer"))
                 .arg(crate::app::data_dir())
                 .spawn();
         }
-        if ui.button("Guardar ahora").clicked() {
+        if ui.button(t("Guardar ahora")).clicked() {
             app.save(false);
         }
     });
 
     ui.separator();
-    ui.label(theme::section("Estado del motor"));
+    ui.label(theme::section(t("Estado del motor")));
     ui.label(
-        RichText::new(format!(
+        RichText::new(crate::trf!(
             "{} medios cargados · {:.1} MB · {} capa(s) activa(s)",
             app.bank.decoded_count(),
             app.bank.decoded_bytes() as f64 / 1_048_576.0,
@@ -2923,7 +3027,7 @@ fn settings_content(app: &mut OsvjApp, ui: &mut Ui) {
         .size(11.0)
         .color(TEXT_DIM),
     );
-    if ui.button("Detener todos los vídeos y clips").clicked() {
+    if ui.button(t("Detener todos los vídeos y clips")).clicked() {
         app.stop_all();
     }
 }
