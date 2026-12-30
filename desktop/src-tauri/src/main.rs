@@ -14,10 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct BackendState {
     comp: Mutex<Composition>,
+}
+
+#[derive(Default)]
+struct LiveOutputState {
+    latest: Mutex<Option<serde_json::Value>>,
 }
 
 /// Raíces de medios autorizadas por el usuario.
@@ -426,12 +431,46 @@ fn preview_output_config(output: &OutputDto) -> OutputConfig {
     config
 }
 
-fn output_preview_impl(output: OutputDto, info: PreviewInfo) -> Option<String> {
-    let frame = test_card_frame(&info)?;
-    let mut config = preview_output_config(&output);
-    if output.test_pattern {
-        config = OutputConfig::full_frame("Carta de ajuste", config.width, config.height);
+fn neutral_mapping_frame(width: u32, height: u32) -> osvj_render_graph::Frame {
+    let w = width.clamp(64, PREVIEW_MAX_DIM);
+    let h = height.clamp(64, PREVIEW_MAX_DIM);
+    let mut data = vec![0u8; (w as usize) * (h as usize) * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 4) as usize;
+            let on_border = x < 2 || y < 2 || x + 2 >= w || y + 2 >= h;
+            let on_grid = x % 40 == 0 || y % 40 == 0;
+            let on_center = x.abs_diff(w / 2) <= 1 || y.abs_diff(h / 2) <= 1;
+            let (r, g, b) = if on_border {
+                (148, 86, 224)
+            } else if on_center {
+                (68, 128, 180)
+            } else if on_grid {
+                (36, 28, 62)
+            } else {
+                (18, 14, 34)
+            };
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+        }
     }
+    osvj_render_graph::Frame::from_rgba(w, h, data)
+        .unwrap_or_else(|| osvj_render_graph::Frame::black(w, h))
+}
+
+fn output_preview_impl(output: OutputDto, info: PreviewInfo) -> Option<String> {
+    let mut config = preview_output_config(&output);
+    let has_enabled_slices = config.slices.iter().any(|s| s.enabled);
+    let frame = if output.test_pattern {
+        if !has_enabled_slices {
+            config = OutputConfig::full_frame("Carta de ajuste", config.width, config.height);
+        }
+        test_card_frame(&info)?
+    } else {
+        neutral_mapping_frame(config.width, config.height)
+    };
     let canvas = osvj_output_mapping::render_output(&frame, &config);
     let mut png = Vec::new();
     let encoder = image::codecs::png::PngEncoder::new_with_quality(
@@ -1668,7 +1707,43 @@ fn list_monitors(app: AppHandle) -> Vec<MonitorDto> {
 }
 
 #[tauri::command]
-fn toggle_live_output(
+fn window_action(window: tauri::Window, action: String) -> Result<(), String> {
+    match action.as_str() {
+        "close" => window.close().map_err(|err| err.to_string()),
+        "minimize" => window.minimize().map_err(|err| err.to_string()),
+        "toggle_maximize" => {
+            if window.is_maximized().unwrap_or(false) {
+                window.unmaximize().map_err(|err| err.to_string())
+            } else {
+                window.maximize().map_err(|err| err.to_string())
+            }
+        }
+        _ => Err("Acción de ventana desconocida".to_owned()),
+    }
+}
+
+#[tauri::command]
+fn push_live_output_state(
+    app: AppHandle,
+    state: State<'_, LiveOutputState>,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    if let Ok(mut guard) = state.latest.lock() {
+        *guard = Some(payload.clone());
+    }
+    if app.get_webview_window("live-output").is_some() {
+        let _ = app.emit_to("live-output", "live-output-state", payload);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_live_output_state(state: State<'_, LiveOutputState>) -> Option<serde_json::Value> {
+    state.latest.lock().ok().and_then(|guard| guard.clone())
+}
+
+#[tauri::command]
+async fn toggle_live_output(
     app: AppHandle,
     monitor: Option<usize>,
     width: Option<u32>,
@@ -1688,8 +1763,8 @@ fn toggle_live_output(
     });
     let want_fullscreen = fullscreen.unwrap_or(target_monitor.is_some());
 
-    // Usamos "index.html" sin query string para que el asset resolver de Tauri
-    // lo cargue siempre en builds release (OutputWindow se detecta por label).
+    // Comando async para evitar el deadlock de WebView2 en Windows al crear
+    // ventanas secundarias; fondo negro para evitar pantallazo blanco inicial.
     let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "live-output",
@@ -1703,6 +1778,7 @@ fn toggle_live_output(
     } else {
         format!("OSVJ · Salida Virtual ({}×{})", req_w as u32, req_h as u32)
     })
+    .background_color(tauri::window::Color(0, 0, 0, 255))
     .inner_size(req_w, req_h)
     .decorations(!want_fullscreen)
     .resizable(true);
@@ -1865,6 +1941,7 @@ fn main() {
         .manage(BackendState {
             comp: Mutex::new(comp),
         })
+        .manage(LiveOutputState::default())
         .manage(ResourcesState::default())
         .manage(MediaRoots::new())
         .manage(LightShowHandle(lightshow))
@@ -1893,6 +1970,9 @@ fn main() {
             dxv_missing,
             convert_video,
             list_monitors,
+            window_action,
+            push_live_output_state,
+            get_live_output_state,
             toggle_live_output,
             lightshow_snapshot,
             lightshow_status,

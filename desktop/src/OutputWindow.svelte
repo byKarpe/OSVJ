@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import LiveComposite, { type CompositeLayer } from './LiveComposite.svelte';
+  import type { CompositeLayer } from './LiveComposite.svelte';
+  import MappedOutputCanvas, { type MappedOutputState } from './MappedOutputCanvas.svelte';
 
   interface OutputPayload {
-    type: 'state';
+    type?: 'state';
     layers: CompositeLayer[];
     masterOpacity: number;
     crossfader: number;
@@ -12,6 +15,7 @@
     playing: boolean;
     blackout: boolean;
     bpm?: number;
+    outputConfig?: MappedOutputState | null;
   }
 
   let layers = $state<CompositeLayer[]>([]);
@@ -21,8 +25,21 @@
   let playing = $state(false);
   let blackout = $state(false);
   let bpm = $state(120);
+  let outputConfig = $state<MappedOutputState | null>(null);
   let fullscreen = $state(false);
   let showHint = $state(true);
+
+  function applyState(data: OutputPayload | null | undefined) {
+    if (!data || !Array.isArray(data.layers)) return;
+    layers = data.layers;
+    masterOpacity = data.masterOpacity ?? 1;
+    crossfader = data.crossfader ?? 0.5;
+    soloLayer = data.soloLayer ?? null;
+    playing = Boolean(data.playing);
+    blackout = Boolean(data.blackout);
+    if (typeof data.bpm === 'number') bpm = data.bpm;
+    if (data.outputConfig !== undefined) outputConfig = data.outputConfig;
+  }
 
   async function toggleFullscreen() {
     try {
@@ -36,26 +53,37 @@
   }
 
   onMount(() => {
-    const channel = new BroadcastChannel('osvj-live-output');
-    channel.onmessage = (event: MessageEvent<OutputPayload>) => {
-      const data = event.data;
-      if (!data || data.type !== 'state') return;
-      layers = data.layers;
-      masterOpacity = data.masterOpacity;
-      crossfader = data.crossfader;
-      soloLayer = data.soloLayer;
-      playing = data.playing;
-      blackout = data.blackout;
-      if (typeof data.bpm === 'number') bpm = data.bpm;
-    };
-    channel.postMessage({ type: 'request-state' });
-    const retrySync = setTimeout(() => {
+    let unlistenTauri: (() => void) | null = null;
+    let channel: BroadcastChannel | null = null;
+
+    void invoke<OutputPayload | null>('get_live_output_state')
+      .then((initial) => applyState(initial))
+      .catch(() => {});
+
+    void listen<OutputPayload>('live-output-state', (event) => {
+      applyState(event.payload);
+    })
+      .then((unlisten) => {
+        unlistenTauri = unlisten;
+      })
+      .catch(() => {});
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('osvj-live-output');
+      channel.onmessage = (event: MessageEvent<OutputPayload>) => {
+        applyState(event.data);
+      };
       channel.postMessage({ type: 'request-state' });
-    }, 350);
+    }
 
     const hideTimer = setTimeout(() => {
       showHint = false;
     }, 3500);
+
+    const blockContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('contextmenu', blockContextMenu);
 
     const onKeyDown = async (event: KeyboardEvent) => {
       if (event.key === 'f' || event.key === 'F') {
@@ -72,18 +100,20 @@
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      clearTimeout(retrySync);
       clearTimeout(hideTimer);
+      window.removeEventListener('contextmenu', blockContextMenu);
       window.removeEventListener('keydown', onKeyDown);
-      channel.close();
+      unlistenTauri?.();
+      channel?.close();
     };
   });
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="output-window-root" ondblclick={() => void toggleFullscreen()}>
-  <LiveComposite
+  <MappedOutputCanvas
     {layers}
+    {outputConfig}
     {masterOpacity}
     {crossfader}
     {soloLayer}
@@ -92,6 +122,7 @@
     {bpm}
     isOutputWindow={true}
   />
+
   {#if showHint}
     <div class="output-hint">Doble clic o tecla F para pantalla completa · Esc para salir</div>
   {/if}

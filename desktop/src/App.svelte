@@ -5,6 +5,8 @@
   import logoFull from './assets/logo-full.png';
   import logoMark from './assets/logo-mark.png';
   import LightShow from './LightShow.svelte';
+  import LedWallBuilder, { type LedMappingExport } from './LedWallBuilder.svelte';
+  import MappedOutputCanvas from './MappedOutputCanvas.svelte';
   import LiveComposite, {
     type CompositeFx,
     type CompositeLayer,
@@ -55,6 +57,8 @@
     warp: [number, number, number, number, number, number, number, number];
     shape: 'rect' | 'ellipse';
     corner: number;
+    sourceLayer?: string;
+    rotation?: number;
   }
   interface OutputDto {
     name: string;
@@ -87,13 +91,19 @@
   }
   interface MappingDrag {
     outputIndex: number;
-    sliceIndex: number;
+    sliceIndices: number[];
     mode: 'move' | 'resize';
     startX: number;
     startY: number;
-    startDst: [number, number, number, number];
+    startDsts: Record<number, [number, number, number, number]>;
     scaleX: number;
     scaleY: number;
+  }
+  interface MarqueeBox {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
   }
   interface PreviewInfo {
     clock: string;
@@ -165,7 +175,7 @@
     column: number | null;
   }
 
-  type Panel = 'convert' | 'settings' | 'mapping';
+  type Panel = 'convert' | 'settings' | 'mapping' | 'led' | 'fx';
 
   const warpCorners = [
     { label: 'Sup. izq.', offset: 0 },
@@ -240,6 +250,8 @@
   const icons: Record<string, string> = {
     studio:
       '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11M14 9v11"/>',
+    fx: '<path d="M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/>',
+    led: '<rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="13" width="7" height="7" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/>',
     mapping:
       '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h5v4H7zM8 20h8M12 16v4"/>',
     convert:
@@ -308,6 +320,12 @@
   let outputFullscreen = $state<boolean>(false);
   let outputMenuOpen = $state<boolean>(false);
   let contextMenu = $state<ContextMenuState | null>(null);
+  let replacePrompt = $state<{
+    item: MediaItemDto;
+    layer: number;
+    column: number;
+    existingName: string;
+  } | null>(null);
   let lastRightClick: { key: string; time: number } = { key: '', time: 0 };
   let menuOpen = $state(false);
 
@@ -322,29 +340,44 @@
   }
 
   async function windowClose(event: MouseEvent) {
+    event.preventDefault();
     event.stopPropagation();
     try {
-      await getWindowHandle()?.close();
+      await invoke('window_action', { action: 'close' });
     } catch {
-      // ignore
+      try {
+        await getWindowHandle()?.close();
+      } catch {
+        // ignore
+      }
     }
   }
 
   async function windowMinimize(event: MouseEvent) {
+    event.preventDefault();
     event.stopPropagation();
     try {
-      await getWindowHandle()?.minimize();
+      await invoke('window_action', { action: 'minimize' });
     } catch {
-      // ignore
+      try {
+        await getWindowHandle()?.minimize();
+      } catch {
+        // ignore
+      }
     }
   }
 
   async function windowToggleMaximize(event?: MouseEvent) {
+    event?.preventDefault();
     event?.stopPropagation();
     try {
-      await getWindowHandle()?.toggleMaximize();
+      await invoke('window_action', { action: 'toggle_maximize' });
     } catch {
-      // ignore
+      try {
+        await getWindowHandle()?.toggleMaximize();
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -689,6 +722,10 @@
   } | null>(null);
   let batchModalHidden = $state(false);
   let selectedSlice = $state(0);
+  let selectedSlices = $state<number[]>([0]);
+  let marquee = $state<MarqueeBox | null>(null);
+  let showLayerOverlay = $state(false);
+  let overlayLayerIndex = $state(0);
   let slicePreview = $state<string | null>(null);
   let slicePreviewBusy = $state(false);
   let slicePreviewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -710,11 +747,15 @@
         ? 'Ajustes abiertos'
         : panel === 'mapping'
           ? 'Mapeo de salida abierto'
-          : panel === 'convert'
-            ? 'Convertidor DXV3 abierto'
-            : listing
-              ? `Listo · ${listing.dir}`
-              : 'Listo',
+          : panel === 'led'
+            ? 'Creador de pantallas LED abierto'
+            : panel === 'fx'
+              ? 'Panel de efectos FX abierto'
+              : panel === 'convert'
+                ? 'Convertidor DXV3 abierto'
+                : listing
+                  ? `Listo · ${listing.dir}`
+                  : 'Listo',
   );
 
   let activeOutput = $derived.by(() => {
@@ -807,10 +848,7 @@
   );
 
   function getLayerFx(layerIndex: number): CompositeFx {
-    if (!layerFx[layerIndex]) {
-      layerFx = { ...layerFx, [layerIndex]: defaultFx() };
-    }
-    return layerFx[layerIndex];
+    return layerFx[layerIndex] ?? defaultFx();
   }
 
   function updateLayerFx(layerIndex: number, patch: Partial<CompositeFx>) {
@@ -888,6 +926,7 @@
 
   async function toggleLiveOutput(forceOpen = false) {
     try {
+      broadcastOutputState();
       if (forceOpen && outputWindowOpen) {
         await invoke<boolean>('toggle_live_output', {
           monitor: selectedOutputMonitor,
@@ -921,8 +960,9 @@
   }
 
   function broadcastOutputState() {
-    if (!outputChannel || !project) return;
-    outputChannel.postMessage({
+    if (!project) return;
+    const out = activeOutput;
+    const payload = {
       type: 'state',
       layers: JSON.parse(JSON.stringify(compositeLayers)),
       masterOpacity: project.master_opacity,
@@ -931,7 +971,49 @@
       playing: playing && appMode === 'studio',
       blackout,
       bpm: project.bpm,
-    });
+      outputConfig: out
+        ? {
+            name: out.name,
+            width: out.width,
+            height: out.height,
+            test_pattern: out.test_pattern,
+            slices: out.slices.map((s) => ({
+              name: s.name,
+              enabled: s.enabled,
+              src: [...s.src],
+              dst: [...s.dst],
+              opacity: s.opacity,
+              softness: s.softness,
+              shape: s.shape,
+              corner: s.corner,
+              sourceLayer: s.sourceLayer ?? 'composition',
+              rotation: s.rotation ?? 0,
+            })),
+          }
+        : null,
+    };
+    outputChannel?.postMessage(payload);
+    void invoke('push_live_output_state', { payload }).catch(() => {});
+  }
+
+  function applyLedMapping(exported: LedMappingExport) {
+    if (!project) return;
+    const newOutput: OutputDto = {
+      name: exported.name,
+      width: exported.width,
+      height: exported.height,
+      test_pattern: exported.enableTestCard,
+      monitor: selectedOutputMonitor,
+      slices: exported.slices.map((s) => ({ ...s, sourceLayer: s.sourceLayer ?? 'composition' })),
+    };
+    project.outputs.push(newOutput);
+    project.selected_output = project.outputs.length - 1;
+    selectedSlice = 0;
+    outputWidthPx = exported.width;
+    outputHeightPx = exported.height;
+    panel = 'mapping';
+    broadcastOutputState();
+    showToast(`Pantalla LED creada con ${exported.slices.length} corte(s) en Mapeo`);
   }
 
   function previewVideoSync(node: HTMLVideoElement, shouldPlay: boolean) {
@@ -1210,21 +1292,203 @@
     ];
   }
 
+  function selectSliceIndex(index: number, event?: MouseEvent | PointerEvent) {
+    if (!activeOutput) return;
+    const clamped = Math.min(Math.max(index, 0), Math.max(0, activeOutput.slices.length - 1));
+    if (event?.shiftKey) {
+      const from = Math.min(selectedSlice, clamped);
+      const to = Math.max(selectedSlice, clamped);
+      const next = new Set(selectedSlices);
+      for (let i = from; i <= to; i += 1) next.add(i);
+      selectedSlices = [...next].sort((a, b) => a - b);
+      selectedSlice = clamped;
+    } else if (event?.ctrlKey || event?.metaKey) {
+      if (selectedSlices.includes(clamped)) {
+        const filtered = selectedSlices.filter((i) => i !== clamped);
+        selectedSlices = filtered.length > 0 ? filtered : [clamped];
+      } else {
+        selectedSlices = [...selectedSlices, clamped].sort((a, b) => a - b);
+      }
+      selectedSlice = clamped;
+    } else {
+      selectedSlice = clamped;
+      selectedSlices = [clamped];
+    }
+  }
+
+  function selectAllSlices() {
+    if (!activeOutput) return;
+    selectedSlices = activeOutput.slices.map((_, i) => i);
+    selectedSlice = 0;
+  }
+
+  function bulkSetSliceSource(sourceLayer: string) {
+    if (!activeOutput) return;
+    for (const idx of selectedSlices) {
+      const slice = activeOutput.slices[idx];
+      if (slice) slice.sourceLayer = sourceLayer;
+    }
+    showToast(`Fuente aplicada a ${selectedSlices.length} corte(s)`);
+  }
+
+  function bulkSetSliceEnabled(enabled: boolean) {
+    if (!activeOutput) return;
+    for (const idx of selectedSlices) {
+      const slice = activeOutput.slices[idx];
+      if (slice) slice.enabled = enabled;
+    }
+  }
+
+  function rotateSliceBy(index: number, deltaDeg = 90) {
+    if (!activeOutput) return;
+    const slice = activeOutput.slices[index];
+    if (!slice) return;
+    slice.rotation = (((slice.rotation ?? 0) + deltaDeg) % 360 + 360) % 360;
+  }
+
+  function bulkRotateSlices(deltaDeg = 90) {
+    if (!activeOutput) return;
+    for (const idx of selectedSlices) {
+      const slice = activeOutput.slices[idx];
+      if (slice) {
+        slice.rotation = (((slice.rotation ?? 0) + deltaDeg) % 360 + 360) % 360;
+      }
+    }
+    showToast(`Rotados ${selectedSlices.length} corte(s) +${deltaDeg}°`);
+  }
+
+  function bulkSetSliceOpacity(opacity: number) {
+    if (!activeOutput) return;
+    for (const idx of selectedSlices) {
+      const slice = activeOutput.slices[idx];
+      if (slice) slice.opacity = opacity;
+    }
+  }
+
+  function removeSelectedSlices() {
+    if (!activeOutput || selectedSlices.length === 0) return;
+    const toRemove = new Set(selectedSlices);
+    activeOutput.slices = activeOutput.slices.filter((_, i) => !toRemove.has(i));
+    selectedSlice = 0;
+    selectedSlices = activeOutput.slices.length > 0 ? [0] : [];
+    showToast(`${toRemove.size} corte(s) eliminados`);
+  }
+
+  function startLayerOverlayDrag(event: PointerEvent, mode: 'move' | 'resize') {
+    if (!project || !mapCanvasEl) return;
+    const layer = project.layers[overlayLayerIndex];
+    if (!layer) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = mapCanvasEl.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origX = layer.transform.x;
+    const origY = layer.transform.y;
+    const origScale = layer.transform.scale;
+
+    const onMove = (e: PointerEvent) => {
+      const dx = (e.clientX - startX) / Math.max(1, rect.width);
+      const dy = (e.clientY - startY) / Math.max(1, rect.height);
+      if (mode === 'move') {
+        layer.transform.x = Math.round(Math.min(1, Math.max(-1, origX + dx * 2)) * 1000) / 1000;
+        layer.transform.y = Math.round(Math.min(1, Math.max(-1, origY + dy * 2)) * 1000) / 1000;
+      } else {
+        const delta = Math.max(dx, dy) * 2;
+        layer.transform.scale = Math.round(Math.min(4, Math.max(0.1, origScale + delta)) * 100) / 100;
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
+  function startCanvasMarquee(event: PointerEvent) {
+    if (event.button !== 0 || !activeOutput || !mapCanvasEl) return;
+    event.preventDefault();
+    const rect = mapCanvasEl.getBoundingClientRect();
+    const toPctX = (clientX: number) => Math.min(100, Math.max(0, ((clientX - rect.left) / Math.max(1, rect.width)) * 100));
+    const toPctY = (clientY: number) => Math.min(100, Math.max(0, ((clientY - rect.top) / Math.max(1, rect.height)) * 100));
+    const startX = toPctX(event.clientX);
+    const startY = toPctY(event.clientY);
+    marquee = { x1: startX, y1: startY, x2: startX, y2: startY };
+
+    const updateSelection = (box: MarqueeBox) => {
+      if (!activeOutput) return;
+      const minX = Math.min(box.x1, box.x2);
+      const maxX = Math.max(box.x1, box.x2);
+      const minY = Math.min(box.y1, box.y2);
+      const maxY = Math.max(box.y1, box.y2);
+      const outW = Math.max(1, activeOutput.width);
+      const outH = Math.max(1, activeOutput.height);
+      const hits: number[] = [];
+      activeOutput.slices.forEach((slice, idx) => {
+        if (!slice.enabled) return;
+        const sx1 = (slice.dst[0] / outW) * 100;
+        const sy1 = (slice.dst[1] / outH) * 100;
+        const sx2 = ((slice.dst[0] + slice.dst[2]) / outW) * 100;
+        const sy2 = ((slice.dst[1] + slice.dst[3]) / outH) * 100;
+        const intersects = sx1 <= maxX && sx2 >= minX && sy1 <= maxY && sy2 >= minY;
+        if (intersects) hits.push(idx);
+      });
+      if (hits.length > 0) {
+        selectedSlices = hits;
+        selectedSlice = hits[0];
+      }
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const box = { x1: startX, y1: startY, x2: toPctX(e.clientX), y2: toPctY(e.clientY) };
+      marquee = box;
+      updateSelection(box);
+    };
+    const onUp = () => {
+      marquee = null;
+      window.removeEventListener('pointermove', onMove);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
   function startMapDrag(event: PointerEvent, index: number, mode: 'move' | 'resize') {
     if (!project || !activeOutput || !mapCanvasEl) return;
     const slice = activeOutput.slices[index];
     if (!slice) return;
     event.preventDefault();
     event.stopPropagation();
-    selectedSlice = index;
+
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      selectSliceIndex(index, event);
+      return;
+    }
+
+    // Si el corte ya pertenece a una selección múltiple y estamos moviendo,
+    // movemos todo el grupo junto en el lienzo.
+    const moveGroup = mode === 'move' && selectedSlices.length > 1 && selectedSlices.includes(index);
+    const indices = moveGroup ? [...selectedSlices] : [index];
+    if (!moveGroup) {
+      selectedSlice = index;
+      selectedSlices = [index];
+    } else {
+      selectedSlice = index;
+    }
+
+    const startDsts: Record<number, [number, number, number, number]> = {};
+    for (const idx of indices) {
+      const s = activeOutput.slices[idx];
+      if (s) startDsts[idx] = [...s.dst] as [number, number, number, number];
+    }
+
     const rect = mapCanvasEl.getBoundingClientRect();
     mapDrag = {
       outputIndex: project.selected_output,
-      sliceIndex: index,
+      sliceIndices: indices,
       mode,
       startX: event.clientX,
       startY: event.clientY,
-      startDst: [...slice.dst] as [number, number, number, number],
+      startDsts,
       scaleX: activeOutput.width / Math.max(rect.width, 1),
       scaleY: activeOutput.height / Math.max(rect.height, 1),
     };
@@ -1235,24 +1499,28 @@
   function onMapPointerMove(event: PointerEvent) {
     if (!mapDrag || !project) return;
     const output = project.outputs[mapDrag.outputIndex];
-    const slice = output?.slices[mapDrag.sliceIndex];
-    if (!slice) return;
+    if (!output) return;
     const dx = (event.clientX - mapDrag.startX) * mapDrag.scaleX;
     const dy = (event.clientY - mapDrag.startY) * mapDrag.scaleY;
-    if (mapDrag.mode === 'move') {
-      slice.dst = [
-        roundMap(clampMap(mapDrag.startDst[0] + dx, -8192, 8192)),
-        roundMap(clampMap(mapDrag.startDst[1] + dy, -8192, 8192)),
-        mapDrag.startDst[2],
-        mapDrag.startDst[3],
-      ];
-    } else {
-      slice.dst = [
-        mapDrag.startDst[0],
-        mapDrag.startDst[1],
-        roundMap(clampMap(mapDrag.startDst[2] + dx, 8, 8192)),
-        roundMap(clampMap(mapDrag.startDst[3] + dy, 8, 8192)),
-      ];
+    for (const idx of mapDrag.sliceIndices) {
+      const slice = output.slices[idx];
+      const base = mapDrag.startDsts[idx];
+      if (!slice || !base) continue;
+      if (mapDrag.mode === 'move') {
+        slice.dst = [
+          roundMap(clampMap(base[0] + dx, -8192, 8192)),
+          roundMap(clampMap(base[1] + dy, -8192, 8192)),
+          base[2],
+          base[3],
+        ];
+      } else {
+        slice.dst = [
+          base[0],
+          base[1],
+          roundMap(clampMap(base[2] + dx, 8, 8192)),
+          roundMap(clampMap(base[3] + dy, 8, 8192)),
+        ];
+      }
     }
   }
 
@@ -1310,39 +1578,38 @@
   }
 
   $effect(() => {
-    if (panel !== 'mapping' || !project) return;
-    const output = project.outputs?.[project.selected_output];
-    if (!output) {
-      slicePreview = null;
-      return;
-    }
-    // Solo se suscribe al reloj cuando la carta de ajuste está activa para evitar
-    // renderizar PNGs en CPU cada segundo cuando el usuario está editando cortes.
-    const clock = output.test_pattern ? clockText : '--:--:--';
-    const sliceIndex = Math.min(Math.max(selectedSlice, 0), output.slices.length - 1);
-    const slice = output.slices[sliceIndex];
-    const payload = JSON.parse(JSON.stringify(output)) as OutputDto;
-    const width = Math.round(Number(payload.width) || 0);
-    const height = Math.round(Number(payload.height) || 0);
-    const info: PreviewInfo = {
-      clock,
-      screen: `${width} x ${height}`,
-      slice_name: slice ? slice.name || `Corte ${sliceIndex + 1}` : 'Sin corte',
-      slice_size: slice ? `${Math.round(slice.dst[2])} x ${Math.round(slice.dst[3])}` : '---',
-    };
-    queueSlicePreview({ output: payload, info });
-  });
-
-  $effect(() => {
     if (!project) return;
-    // Sincroniza estado hacia la ventana de salida en vivo sin polling.
+    // Sincroniza estado y configuración de salida/carta de ajuste hacia la ventana en vivo.
     void compositeLayers;
     void project.master_opacity;
     void project.crossfader;
+    void project.bpm;
     void soloLayer;
     void playing;
     void blackout;
     void appMode;
+    if (activeOutput) {
+      void activeOutput.width;
+      void activeOutput.height;
+      void activeOutput.test_pattern;
+      void activeOutput.slices.length;
+      for (const s of activeOutput.slices) {
+        void s.enabled;
+        void s.opacity;
+        void s.shape;
+        void s.corner;
+        void s.sourceLayer;
+        void s.dst[0];
+        void s.dst[1];
+        void s.dst[2];
+        void s.dst[3];
+        void s.src[0];
+        void s.src[1];
+        void s.src[2];
+        void s.src[3];
+        void s.rotation;
+      }
+    }
     broadcastOutputState();
   });
 
@@ -1742,10 +2009,25 @@
     showToast(playing ? 'Reloj en marcha' : 'Reloj en pausa');
   }
 
-  function assignItemToCell(item: MediaItemDto, layerIndex: number, columnIndex: number) {
+  function assignItemToCell(
+    item: MediaItemDto,
+    layerIndex: number,
+    columnIndex: number,
+    confirmIfOccupied = true,
+  ) {
     if (!project || item.is_dir) return;
     const layer = project.layers[layerIndex];
     if (!layer) return;
+    const existing = layer.clips[columnIndex];
+    if (confirmIfOccupied && existing && existing.path !== item.path) {
+      replacePrompt = {
+        item,
+        layer: layerIndex,
+        column: columnIndex,
+        existingName: existing.name,
+      };
+      return;
+    }
     const clip: ClipDto = {
       name: item.name,
       kind: item.kind,
@@ -1761,6 +2043,13 @@
     activeCell = { layer: layerIndex, column: columnIndex };
     setPreview(clip.name, clip.kind, clip.path, clip.path ?? clip.subtitle);
     showToast(`«${item.name}» en ${layer.name} · Columna ${columnIndex + 1}`);
+  }
+
+  function confirmReplaceClip() {
+    if (!replacePrompt) return;
+    const req = replacePrompt;
+    replacePrompt = null;
+    assignItemToCell(req.item, req.layer, req.column, false);
   }
 
   function assignSelectedToCell() {
@@ -1948,10 +2237,25 @@
         }
       }
     };
+    const onGlobalContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isTextField =
+        target &&
+        (target.tagName === 'TEXTAREA' ||
+          (target.tagName === 'INPUT' &&
+            !['range', 'checkbox', 'radio', 'color', 'button'].includes(
+              (target as HTMLInputElement).type,
+            )));
+      if (!isTextField) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('contextmenu', onGlobalContextMenu);
     window.addEventListener('keydown', onGlobalKeydown);
 
     return () => {
       clearInterval(timer);
+      window.removeEventListener('contextmenu', onGlobalContextMenu);
       window.removeEventListener('keydown', onGlobalKeydown);
       outputChannel?.close();
       outputChannel = null;
@@ -2025,11 +2329,12 @@
   <div class="aurora aurora-1"></div>
   <div class="aurora aurora-2"></div>
 
-  <header class="titlebar" data-tauri-drag-region ondblclick={() => void windowToggleMaximize()}>
-    <div class="traffic">
-      <button class="close" title="Cerrar" onclick={(e) => void windowClose(e)} aria-label="Cerrar"></button>
-      <button class="min" title="Minimizar" onclick={(e) => void windowMinimize(e)} aria-label="Minimizar"></button>
-      <button class="max" title="Maximizar" onclick={(e) => void windowToggleMaximize(e)} aria-label="Maximizar"></button>
+  <header class="titlebar" ondblclick={() => void windowToggleMaximize()}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="traffic" onmousedown={(e) => e.stopPropagation()}>
+      <button type="button" class="close" title="Cerrar" onclick={(e) => void windowClose(e)} aria-label="Cerrar"></button>
+      <button type="button" class="min" title="Minimizar" onclick={(e) => void windowMinimize(e)} aria-label="Minimizar"></button>
+      <button type="button" class="max" title="Maximizar" onclick={(e) => void windowToggleMaximize(e)} aria-label="Maximizar"></button>
     </div>
 
     <div class="brand" data-tauri-drag-region>
@@ -2146,6 +2451,14 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.studio}</svg>
         <span>Estudio</span>
       </button>
+      <button class="nav-item" class:active={panel === 'fx'} onclick={() => (panel = panel === 'fx' ? null : 'fx')} title="Consola de efectos FX por capa">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.fx}</svg>
+        <span>FX</span>
+      </button>
+      <button class="nav-item" class:active={panel === 'led'} onclick={() => (panel = panel === 'led' ? null : 'led')} title="Creador de formas de pantallas LED">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.led}</svg>
+        <span>LED</span>
+      </button>
       <button class="nav-item" class:active={panel === 'mapping'} onclick={() => (panel = panel === 'mapping' ? null : 'mapping')} title="Mapeo de salida">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{@html icons.mapping}</svg>
         <span>Mapeo</span>
@@ -2176,7 +2489,7 @@
       {:else}
         <div
           class="studio"
-          style={`grid-template-columns: ${leftWidth}px 8px minmax(0, 1fr) 8px ${rightWidth}px;`}
+          style={`grid-template-columns: clamp(170px, ${leftWidth}px, 24vw) 8px minmax(0, 1fr) 8px clamp(200px, ${rightWidth}px, 26vw);`}
         >
           <!-- ================= Biblioteca ================= -->
           <aside class="studio-left panel">
@@ -2321,24 +2634,26 @@
                 </button>
               </div>
 
-              <div class="monitors-row" style={`height:${monitorsHeight}px;`}>
+              <div class="monitors-row" style={`height: clamp(120px, ${monitorsHeight}px, 42vh);`}>
                 <div class="panel monitor-panel">
-                  <div class="monitor">
-                    <LiveComposite
-                      layers={compositeLayers}
-                      masterOpacity={project.master_opacity}
-                      crossfader={project.crossfader}
-                      {soloLayer}
-                      playing={playing && appMode === 'studio'}
-                      {blackout}
-                      bpm={project.bpm}
-                    />
-                    <span class="monitor-label">
-                      EN VIVO{activeColumn != null ? ` · COL ${activeColumn + 1}` : ''}{soloLayer !== null ? ` · SOLO C${soloLayer + 1}` : ''}
-                    </span>
-                    {#if liveCount > 0}
-                      <span class="live-pill"><span class="dot"></span>{liveCount} capa(s)</span>
-                    {/if}
+                  <div class="monitor-frame">
+                    <div class="monitor ratio-16-9">
+                      <LiveComposite
+                        layers={compositeLayers}
+                        masterOpacity={project.master_opacity}
+                        crossfader={project.crossfader}
+                        {soloLayer}
+                        playing={playing && appMode === 'studio'}
+                        {blackout}
+                        bpm={project.bpm}
+                      />
+                      <span class="monitor-label">
+                        EN VIVO{activeColumn != null ? ` · COL ${activeColumn + 1}` : ''}{soloLayer !== null ? ` · SOLO C${soloLayer + 1}` : ''}
+                      </span>
+                      {#if liveCount > 0}
+                        <span class="live-pill"><span class="dot"></span>{liveCount} capa(s)</span>
+                      {/if}
+                    </div>
                   </div>
                   <div class="monitor-caption">
                     <span>{liveTop?.live ? liveTop.live.clip.name : 'Sin señal en directo'}</span>
@@ -2354,27 +2669,29 @@
                   title="Arrastra para cambiar el tamaño entre EN VIVO y PREVIEW (doble clic reinicia)"
                 ><span></span></div>
 
-                <div class="panel monitor-panel preview-side" style={`flex: 0 0 ${previewWidth}px;`}>
-                  <div class="monitor">
-                    {#if previewSrc && previewKind === 'video'}
-                      {#key previewSrc}
-                        <video
-                          src={previewSrc}
-                          muted
-                          loop
-                          playsinline
-                          use:previewVideoSync={appMode === 'studio' && panel === null}
-                        ></video>
-                      {/key}
-                    {:else if previewSrc && (previewKind === 'image' || previewKind === 'animated')}
-                      <img src={previewSrc} alt={previewName} />
-                    {:else}
-                      <div class="monitor-placeholder small">
-                        <span>{previewKind === 'none' ? 'PREVIEW' : previewName}</span>
-                        <small>{previewKind === 'none' ? 'Sin selección' : kindLabel(previewKind)}</small>
-                      </div>
-                    {/if}
-                    <span class="monitor-label">PREVIEW</span>
+                <div class="panel monitor-panel preview-side" style={`flex: 0 1 clamp(160px, ${previewWidth}px, 42%);`}>
+                  <div class="monitor-frame">
+                    <div class="monitor ratio-16-9">
+                      {#if previewSrc && previewKind === 'video'}
+                        {#key previewSrc}
+                          <video
+                            src={previewSrc}
+                            muted
+                            loop
+                            playsinline
+                            use:previewVideoSync={appMode === 'studio' && panel === null}
+                          ></video>
+                        {/key}
+                      {:else if previewSrc && (previewKind === 'image' || previewKind === 'animated')}
+                        <img src={previewSrc} alt={previewName} />
+                      {:else}
+                        <div class="monitor-placeholder small">
+                          <span>{previewKind === 'none' ? 'PREVIEW' : previewName}</span>
+                          <small>{previewKind === 'none' ? 'Sin selección' : kindLabel(previewKind)}</small>
+                        </div>
+                      {/if}
+                      <span class="monitor-label">PREVIEW</span>
+                    </div>
                   </div>
                   <div class="monitor-caption">
                     <span title={previewName}>{previewName}</span>
@@ -2825,11 +3142,31 @@
         <!-- ================= Paneles deslizantes sobre el estudio ================= -->
         {#if panel}
           <div class="drawer-backdrop" onclick={(e) => { if (e.target === e.currentTarget) panel = null; }}>
-            <aside class="drawer" class:mapping-drawer={panel === 'mapping'}>
+            <aside class="drawer" class:mapping-drawer={panel === 'mapping' || panel === 'led' || panel === 'fx'}>
               <div class="drawer-head">
                 <div>
-                  <h2>{panel === 'settings' ? 'Ajustes' : panel === 'mapping' ? 'Mapeo de salida' : 'Convertidor DXV3'}</h2>
-                  <p>{panel === 'settings' ? 'Rendimiento, conversión y rutas del programa.' : panel === 'mapping' ? 'Salidas, cortes (slices), perspectiva y formas. Arrastra los cortes sobre el lienzo.' : 'Convierte vídeos a DXV3 para reproducirlos en GPU sin gastar CPU.'}</p>
+                  <h2>
+                    {panel === 'settings'
+                      ? 'Ajustes'
+                      : panel === 'mapping'
+                        ? 'Mapeo de salida'
+                        : panel === 'led'
+                          ? 'Creador de Pantallas LED'
+                          : panel === 'fx'
+                            ? 'Consola de Efectos (FX por capa)'
+                            : 'Convertidor DXV3'}
+                  </h2>
+                  <p>
+                    {panel === 'settings'
+                      ? 'Rendimiento, temas, conversión y rutas del programa.'
+                      : panel === 'mapping'
+                        ? 'Salidas, cortes (slices), capa por corte, carta de ajuste y perspectiva.'
+                        : panel === 'led'
+                          ? 'Diseña formas de pantallas LED con Pitch real, cabinets H/V, guía de patcheo y cortes automáticos.'
+                          : panel === 'fx'
+                            ? 'Controla los efectos en tiempo real de todas las capas simultáneamente.'
+                            : 'Convierte vídeos a DXV3 para reproducirlos en GPU sin gastar CPU.'}
+                  </p>
                 </div>
                 <button class="pill" onclick={() => (panel = null)}>Cerrar</button>
               </div>
@@ -3034,43 +3371,57 @@
                         <div class="map-stage-head">
                           <div>
                             <div class="panel-title">Lienzo de salida</div>
-                            <p class="hint tight">Arrastra un corte para moverlo; usa el tirador inferior derecho para redimensionar.</p>
+                            <p class="hint tight">Arrastra cortes para moverlos · Shift+Clic selecciona varios cortes · Activa «Ver capa» para mover/escalar la capa entera.</p>
                           </div>
                           <div class="actions-row">
+                            <label class="map-check compact">
+                              <input type="checkbox" bind:checked={showLayerOverlay} />
+                              Ver capa sobre cortes
+                            </label>
+                            {#if showLayerOverlay}
+                              <select class="map-select compact" bind:value={overlayLayerIndex}>
+                                {#each project.layers as layer, li (li)}
+                                  <option value={li}>{layer.name}</option>
+                                {/each}
+                              </select>
+                            {/if}
                             <span class="chip purple">{activeOutput.slices.length} corte(s)</span>
                             <span class="chip">{activeOutput.width}×{activeOutput.height}</span>
                           </div>
                         </div>
                         <div class="map-stage">
+                          <!-- svelte-ignore a11y_no_static_element_interactions -->
                           <div
                             class="map-canvas"
                             bind:this={mapCanvasEl}
+                            onpointerdown={startCanvasMarquee}
                             style={`aspect-ratio: ${Math.max(activeOutput.width, 1)} / ${Math.max(activeOutput.height, 1)}`}
                           >
-                            {#if slicePreview}
-                              <img src={slicePreview} alt="Vista previa de la salida" draggable="false" />
-                            {:else}
-                              <div class="map-canvas-empty">
-                                {slicePreviewBusy ? 'Renderizando vista previa…' : 'Sin vista previa'}
-                              </div>
-                            {/if}
-                            {#if slicePreviewBusy}
-                              <span class="map-rendering"><span class="spinner tiny"></span> Actualizando…</span>
-                            {/if}
+                            <MappedOutputCanvas
+                              layers={compositeLayers}
+                              outputConfig={activeOutput}
+                              masterOpacity={project.master_opacity}
+                              crossfader={project.crossfader}
+                              {soloLayer}
+                              playing={playing && appMode === 'studio'}
+                              {blackout}
+                              bpm={project.bpm}
+                              isOutputWindow={false}
+                            />
                             {#each activeOutput.slices as slice, index (index)}
                               {#if slice.enabled}
                                 <div
                                   class="map-slice"
-                                  class:selected={selectedSlice === index}
+                                  class:selected={selectedSlices.includes(index)}
                                   class:test={activeOutput.test_pattern}
                                   style={`left:${(slice.dst[0] / Math.max(activeOutput.width, 1)) * 100}%;top:${(slice.dst[1] / Math.max(activeOutput.height, 1)) * 100}%;width:${(slice.dst[2] / Math.max(activeOutput.width, 1)) * 100}%;height:${(slice.dst[3] / Math.max(activeOutput.height, 1)) * 100}%;`}
                                   onpointerdown={(event) => startMapDrag(event, index, 'move')}
                                   role="button"
                                   tabindex="0"
-                                  title={`${slice.name} · ${Math.round(slice.dst[0])},${Math.round(slice.dst[1])} · ${Math.round(slice.dst[2])}×${Math.round(slice.dst[3])}`}
+                                  title={`${slice.name} · ${Math.round(slice.dst[0])},${Math.round(slice.dst[1])} · ${Math.round(slice.dst[2])}×${Math.round(slice.dst[3])} · Shift+Clic para selección múltiple`}
                                 >
                                   <span class="map-slice-tag">{index + 1}. {slice.name || `Corte ${index + 1}`}</span>
-                                  {#if selectedSlice === index}
+                                  {#if selectedSlice === index && selectedSlices.length === 1}
                                     <span
                                       class="map-resize-handle"
                                       onpointerdown={(event) => { event.stopPropagation(); startMapDrag(event, index, 'resize'); }}
@@ -3080,6 +3431,35 @@
                                 </div>
                               {/if}
                             {/each}
+                            {#if showLayerOverlay && project.layers[overlayLayerIndex]}
+                              {@const ovLayer = project.layers[overlayLayerIndex]}
+                              {@const ovW = ovLayer.transform.scale * 100}
+                              {@const ovH = ovLayer.transform.scale * 100}
+                              {@const ovLeft = 50 + ovLayer.transform.x * 50 - ovW / 2}
+                              {@const ovTop = 50 + ovLayer.transform.y * 50 - ovH / 2}
+                              <!-- svelte-ignore a11y_no_static_element_interactions -->
+                              <div
+                                class="map-layer-overlay"
+                                style={`left:${ovLeft}%;top:${ovTop}%;width:${ovW}%;height:${ovH}%;transform:rotate(${ovLayer.transform.rotation}deg);`}
+                                onpointerdown={(e) => startLayerOverlayDrag(e, 'move')}
+                                title={`Arrastra para mover ${ovLayer.name} sobre los cortes`}
+                              >
+                                <span class="map-layer-badge">
+                                  {ovLayer.name} · Escala {Math.round(ovLayer.transform.scale * 100)}%
+                                </span>
+                                <span
+                                  class="map-resize-handle layer-handle"
+                                  onpointerdown={(e) => startLayerOverlayDrag(e, 'resize')}
+                                  title="Arrastra para agrandar o achicar la capa"
+                                ></span>
+                              </div>
+                            {/if}
+                            {#if marquee}
+                              <div
+                                class="map-marquee"
+                                style={`left:${Math.min(marquee.x1, marquee.x2)}%;top:${Math.min(marquee.y1, marquee.y2)}%;width:${Math.abs(marquee.x2 - marquee.x1)}%;height:${Math.abs(marquee.y2 - marquee.y1)}%;`}
+                              ></div>
+                            {/if}
                             {#if activeOutput.slices.filter((slice) => slice.enabled).length === 0}
                               <div class="map-empty-overlay">Activa o añade un corte</div>
                             {/if}
@@ -3096,20 +3476,24 @@
 
                       <div class="map-side">
                         <div class="panel inner-panel map-slices-panel">
-                          <div class="panel-title">Cortes (slices)</div>
+                          <div class="panel-title">
+                            <span>Cortes ({activeOutput.slices.length})</span>
+                            <button class="mini-pill" onclick={selectAllSlices} title="Seleccionar todos los cortes">Todos</button>
+                          </div>
                           <div class="map-slice-list">
                             {#each activeOutput.slices as slice, index (index)}
-                              <div class="map-slice-row" class:active={selectedSlice === index}>
+                              <div class="map-slice-row" class:active={selectedSlices.includes(index)}>
                                 <button
                                   class="toggle small"
                                   class:on={slice.enabled}
                                   onclick={() => (slice.enabled = !slice.enabled)}
                                   aria-label="Activar corte"
                                 ></button>
-                                <button class="map-slice-name" onclick={() => (selectedSlice = index)} title={slice.name}>
+                                <button class="map-slice-name" onclick={(e) => selectSliceIndex(index, e)} title={`${slice.name} · Shift+Clic para seleccionar varios`}>
                                   <b>{index + 1}. {slice.name || `Corte ${index + 1}`}</b>
-                                  <small>{slice.shape === 'ellipse' ? 'Elipse' : 'Rectángulo'} · {Math.round(slice.dst[2])}×{Math.round(slice.dst[3])}</small>
+                                  <small>{Math.round(slice.dst[2])}×{Math.round(slice.dst[3])} px · {slice.sourceLayer && slice.sourceLayer !== 'composition' ? slice.sourceLayer : 'Comp'}{slice.rotation ? ` · ${slice.rotation}°` : ''}</small>
                                 </button>
+                                <button class="mini-btn" onclick={() => rotateSliceBy(index, 90)} title={`Girar corte 90° (actual: ${slice.rotation ?? 0}°)`}>↻</button>
                                 <button class="mini-btn danger" onclick={() => removeSlice(index)} title="Eliminar corte">×</button>
                               </div>
                             {/each}
@@ -3121,6 +3505,46 @@
                             <button class="pill ghost" onclick={duplicateSlice} disabled={!activeSlice}>Duplicar corte</button>
                           </div>
                         </div>
+
+                        {#if selectedSlices.length > 1}
+                          <div class="panel inner-panel bulk-slice-panel">
+                            <div class="map-inspector-head">
+                              <div class="panel-title">Edición masiva · {selectedSlices.length} cortes</div>
+                              <button class="pill ghost" onclick={() => (selectedSlices = [selectedSlice])}>Solo 1</button>
+                            </div>
+                            <label class="map-field">
+                              <span>Cambiar entrada de vídeo (Capa / Grupo) para los {selectedSlices.length} cortes</span>
+                              <select
+                                class="map-select"
+                                onchange={(e) => bulkSetSliceSource((e.currentTarget as HTMLSelectElement).value)}
+                              >
+                                <option value="">— Elegir fuente masiva —</option>
+                                <option value="composition">Composición completa</option>
+                                <option value="group:A">Grupo Bus A</option>
+                                <option value="group:B">Grupo Bus B</option>
+                                {#each project.layers as layer, li (li)}
+                                  <option value={`layer:${li}`}>Solo {layer.name} (Capa {li + 1})</option>
+                                {/each}
+                                {#if project.layers.length >= 2}
+                                  <option value="layers:0,1">Grupo: Capa 1 + Capa 2</option>
+                                {/if}
+                                {#if project.layers.length >= 4}
+                                  <option value="layers:2,3">Grupo: Capa 3 + Capa 4</option>
+                                {/if}
+                              </select>
+                            </label>
+                            <div class="map-slider-row" style="margin-top:6px;">
+                              <span>Opacidad</span>
+                              <input type="range" min="0" max="1" step="0.02" value="1" oninput={(e) => bulkSetSliceOpacity(Number((e.currentTarget as HTMLInputElement).value))} />
+                            </div>
+                            <div class="actions-row" style="margin-top:6px;">
+                              <button class="mini-pill" onclick={() => bulkRotateSlices(90)}>↻ Girar +90°</button>
+                              <button class="mini-pill" onclick={() => bulkSetSliceEnabled(true)}>Activar todos</button>
+                              <button class="mini-pill" onclick={() => bulkSetSliceEnabled(false)}>Ocultar todos</button>
+                              <button class="mini-pill" onclick={removeSelectedSlices}>Eliminar ({selectedSlices.length})</button>
+                            </div>
+                          </div>
+                        {/if}
 
                         {#if activeSlice}
                           <div class="panel inner-panel map-inspector">
@@ -3140,6 +3564,30 @@
                               </label>
                             </div>
 
+                            <label class="map-field" style="margin-top:6px;">
+                              <span>Fuente del corte (Capa / Grupo)</span>
+                              <select
+                                class="map-select"
+                                value={activeSlice.sourceLayer ?? 'composition'}
+                                onchange={(e) => {
+                                  if (activeSlice) activeSlice.sourceLayer = (e.currentTarget as HTMLSelectElement).value;
+                                }}
+                              >
+                                <option value="composition">Composición completa (todas las capas)</option>
+                                <option value="group:A">Grupo Bus A (Crossfader A)</option>
+                                <option value="group:B">Grupo Bus B (Crossfader B)</option>
+                                {#each project.layers as layer, li (li)}
+                                  <option value={`layer:${li}`}>Solo {layer.name} (Capa {li + 1})</option>
+                                {/each}
+                                {#if project.layers.length >= 2}
+                                  <option value="layers:0,1">Grupo: Capa 1 + Capa 2</option>
+                                {/if}
+                                {#if project.layers.length >= 4}
+                                  <option value="layers:2,3">Grupo: Capa 3 + Capa 4</option>
+                                {/if}
+                              </select>
+                            </label>
+
                             <div class="map-section-title">Origen (0–1)</div>
                             <div class="map-grid-4">
                               <label class="map-num"><span>X</span><input type="number" step="0.005" min="0" max="1" bind:value={activeSlice.src[0]} /></label>
@@ -3154,6 +3602,16 @@
                               <label class="map-num"><span>Y</span><input type="number" step="1" min="-8192" max="8192" bind:value={activeSlice.dst[1]} /></label>
                               <label class="map-num"><span>An</span><input type="number" step="1" min="8" max="8192" bind:value={activeSlice.dst[2]} /></label>
                               <label class="map-num"><span>Al</span><input type="number" step="1" min="8" max="8192" bind:value={activeSlice.dst[3]} /></label>
+                            </div>
+
+                            <div class="map-slider-row">
+                              <span>Rotar corte</span>
+                              <div class="actions-row" style="gap:5px;">
+                                <button class="mini-pill" onclick={() => rotateSliceBy(selectedSlice, 90)}>↻ +90°</button>
+                                <button class="mini-pill" onclick={() => rotateSliceBy(selectedSlice, -90)}>↺ -90°</button>
+                                <button class="mini-pill" onclick={() => { if (activeSlice) activeSlice.rotation = 0; }}>0°</button>
+                              </div>
+                              <b>{activeSlice.rotation ?? 0}°</b>
                             </div>
 
                             <div class="map-slider-row">
@@ -3209,6 +3667,94 @@
                     <div class="empty-state" style="margin: 30px;">
                       <strong>No hay proyecto cargado</strong>
                       <span>Guarda o abre un proyecto para editar sus salidas.</span>
+                    </div>
+                  {/if}
+                {:else if panel === 'led'}
+                  <LedWallBuilder onApplyToMapping={applyLedMapping} />
+                {:else if panel === 'fx'}
+                  {#if project}
+                    <div class="fx-deck-grid">
+                      {#each project.layers as layer, li (li)}
+                        {@const fx = getLayerFx(li)}
+                        <div class="panel inner-panel fx-deck-card">
+                          <div class="arena-section-head">
+                            <strong>{layer.name} {hasActiveFx(li) ? '· FX ON' : ''}</strong>
+                            <button class="mini-pill" onclick={() => resetLayerFx(li)}>Limpiar</button>
+                          </div>
+                          <div class="fx-presets-row">
+                            <button class="mini-pill" onclick={() => applyFxPreset(li, 'strobe')}>Strobo</button>
+                            <button class="mini-pill" onclick={() => applyFxPreset(li, 'glitch')}>Glitch</button>
+                            <button class="mini-pill" onclick={() => applyFxPreset(li, 'neon')}>Neón</button>
+                            <button class="mini-pill" onclick={() => applyFxPreset(li, 'bw')}>B&amp;N</button>
+                          </div>
+                          <div class="arena-sliders">
+                            <div class="arena-slider-row">
+                              <span>Strobo</span>
+                              <input type="range" min="0" max="1" step="0.02" value={fx.strobe} oninput={(e) => updateLayerFx(li, { strobe: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.strobe * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Glitch RGB</span>
+                              <input type="range" min="0" max="1" step="0.02" value={fx.glitch} oninput={(e) => updateLayerFx(li, { glitch: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.glitch * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Latido BPM</span>
+                              <input type="range" min="0" max="1" step="0.02" value={fx.zoomPulse} oninput={(e) => updateLayerFx(li, { zoomPulse: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.zoomPulse * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Borde Neón</span>
+                              <input type="range" min="0" max="1" step="0.02" value={fx.border} oninput={(e) => updateLayerFx(li, { border: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <input class="fx-color-dot" type="color" value={fx.borderColor} oninput={(e) => updateLayerFx(li, { borderColor: (e.currentTarget as HTMLInputElement).value })} />
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Scanlines</span>
+                              <input type="range" min="0" max="1" step="0.02" value={fx.scanlines} oninput={(e) => updateLayerFx(li, { scanlines: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.scanlines * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Viñeta</span>
+                              <input type="range" min="0" max="1" step="0.02" value={fx.vignette} oninput={(e) => updateLayerFx(li, { vignette: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.vignette * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Brillo</span>
+                              <input type="range" min="0" max="2" step="0.02" value={fx.brightness} oninput={(e) => updateLayerFx(li, { brightness: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.brightness * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Contraste</span>
+                              <input type="range" min="0" max="2.5" step="0.02" value={fx.contrast} oninput={(e) => updateLayerFx(li, { contrast: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.contrast * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Saturación</span>
+                              <input type="range" min="0" max="2.5" step="0.02" value={fx.saturation} oninput={(e) => updateLayerFx(li, { saturation: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.saturation * 100)}%</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Matiz</span>
+                              <input type="range" min="-180" max="180" step="1" value={fx.hue} oninput={(e) => updateLayerFx(li, { hue: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.hue)}°</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Desenfoque</span>
+                              <input type="range" min="0" max="16" step="0.2" value={fx.blur} oninput={(e) => updateLayerFx(li, { blur: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{fx.blur.toFixed(1)}px</b>
+                            </div>
+                            <div class="arena-slider-row">
+                              <span>Invertir</span>
+                              <input type="range" min="0" max="1" step="0.05" value={fx.invert} oninput={(e) => updateLayerFx(li, { invert: Number((e.currentTarget as HTMLInputElement).value) })} />
+                              <b>{Math.round(fx.invert * 100)}%</b>
+                            </div>
+                            <div class="fx-toggle-row">
+                              <button class="mini-pill" class:active={fx.mirrorX} onclick={() => updateLayerFx(li, { mirrorX: !fx.mirrorX })}>Espejo H ⇄</button>
+                              <button class="mini-pill" class:active={fx.mirrorY} onclick={() => updateLayerFx(li, { mirrorY: !fx.mirrorY })}>Espejo V ⇅</button>
+                            </div>
+                          </div>
+                        </div>
+                      {/each}
                     </div>
                   {/if}
                 {:else}
@@ -3461,6 +4007,23 @@
           <button class="btn-primary" onclick={() => void toggleLiveOutput(true)}>
             {outputWindowOpen ? 'Reconectar salida' : 'Conectar salida'}
           </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if replacePrompt && project}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="modal-backdrop" onclick={(e) => { if (e.target === e.currentTarget) replacePrompt = null; }}>
+      <div class="modal-card">
+        <h2>¿Reemplazar clip en la celda?</h2>
+        <p>
+          La celda <b>{project.layers[replacePrompt.layer]?.name ?? `Capa ${replacePrompt.layer + 1}`} · Col {replacePrompt.column + 1}</b> ya contiene «<b>{replacePrompt.existingName}</b>».
+          ¿Quieres reemplazarlo por «<b>{replacePrompt.item.name}</b>»?
+        </p>
+        <div class="modal-actions">
+          <button class="pill ghost" onclick={() => (replacePrompt = null)}>Cancelar</button>
+          <button class="btn-primary" onclick={confirmReplaceClip}>Reemplazar clip</button>
         </div>
       </div>
     </div>

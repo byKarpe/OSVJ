@@ -1380,14 +1380,25 @@ input[type="range"]::-webkit-slider-thumb {
   flex-direction: column;
   gap: 6px;
 }
-.monitor-panel .monitor {
+.monitor-frame {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   width: 100%;
-  aspect-ratio: auto;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.monitor-panel .monitor.ratio-16-9 {
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: min(100cqh, calc(100cqw * 9 / 16));
+  aspect-ratio: 16 / 9;
+  flex: 0 0 auto;
 }
 .preview-side {
-  flex: 0 0 240px;
+  flex: 0 1 240px;
 }
 .monitor-caption {
   display: flex;
@@ -4020,4 +4031,321 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .ctx-menu button.danger:hover {
   background: rgba(255, 95, 87, 0.22);
+}
+
+/* ---------- Salida mapeada por cortes + Carta de ajuste LED por corte ---------- */
+.mapped-output-stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  background: #000;
+  overflow: hidden;
+}
+.mapped-slice-box {
+  position: absolute;
+  overflow: hidden;
+  background: #000;
+}
+.mapped-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+}
+.mapped-canvas-wrap.output-full {
+  width: 100vw;
+  height: 100vh;
+}
+.mapped-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.media-pool-hidden {
+  position: fixed;
+  width: 2px;
+  height: 2px;
+  opacity: 0.001;
+  pointer-events: none;
+  overflow: hidden;
+  left: -10px;
+  top: -10px;
+}
+.mapped-slice-crop {
+  position: relative;
+  transform-origin: top left;
+}
+.mapped-slice-crop .live-stage.output-full {
+  width: 100%;
+  height: 100%;
+}
+.map-layer-overlay {
+  position: absolute;
+  border: 2px dashed #febc2e;
+  background: rgba(254, 188, 46, 0.14);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 0 24px rgba(254, 188, 46, 0.18);
+  cursor: move;
+  z-index: 15;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 5px;
+}
+.map-layer-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(254, 188, 46, 0.92);
+  color: #160b2e;
+  font-size: 10px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.map-resize-handle.layer-handle {
+  background: #febc2e;
+  border-color: #160b2e;
+}
+.bulk-slice-panel {
+  border-color: rgba(43, 212, 255, 0.55) !important;
+  background: rgba(18, 28, 52, 0.72) !important;
+}
+.map-select.compact {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+.map-marquee {
+  position: absolute;
+  border: 1.5px dashed #2bd4ff;
+  background: rgba(43, 212, 255, 0.16);
+  box-shadow: 0 0 16px rgba(43, 212, 255, 0.32);
+  pointer-events: none;
+  z-index: 25;
+}
+.led-testcard {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: #0b0e18;
+  background-image:
+    linear-gradient(to right, rgba(43, 212, 255, 0.26) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(43, 212, 255, 0.26) 1px, transparent 1px),
+    linear-gradient(135deg, rgba(192, 75, 255, 0.16), rgba(43, 212, 255, 0.12));
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+  border: 2px solid #2bd4ff;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.led-testcard-cross-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(255, 95, 87, 0.8);
+}
+.led-testcard-cross-v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: rgba(255, 95, 87, 0.8);
+}
+.led-testcard-circle {
+  position: absolute;
+  width: min(56%, 180px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+.led-testcard-info {
+  position: relative;
+  z-index: 2;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(6, 9, 18, 0.84);
+  border: 1px solid rgba(43, 212, 255, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  color: #fff;
+  max-width: 92%;
+}
+.led-testcard-info .tc-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #2bd4ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.led-testcard-info b {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+.led-testcard-info small {
+  font-size: 9.5px;
+  color: #c8d6f0;
+}
+.led-testcard-info .tc-out {
+  opacity: 0.72;
+}
+
+/* ---------- Creador de formas de pantallas LED ---------- */
+.led-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.led-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.led-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.led-grid-gen {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.led-grid-gen input {
+  width: 54px;
+}
+.led-stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+.led-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 12px;
+  align-items: start;
+}
+.led-stage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.led-stage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.led-stage {
+  position: relative;
+  width: 100%;
+  height: 460px;
+  border-radius: 14px;
+  background-color: #080614;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  user-select: none;
+}
+.led-cab {
+  position: absolute;
+  border-radius: 6px;
+  background: rgba(24, 18, 48, 0.88);
+  border: 2px solid var(--port-color, var(--accent));
+  box-shadow: inset 0 0 18px rgba(43, 212, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: box-shadow 0.14s ease, border-color 0.14s ease;
+  z-index: 2;
+}
+.led-cab.selected {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 20px rgba(192, 75, 255, 0.45);
+  z-index: 4;
+}
+.led-cab.dragging {
+  cursor: grabbing;
+  opacity: 0.92;
+  z-index: 6;
+}
+.led-cab.snapped {
+  animation: ledSnapPulse 0.34s ease-out;
+}
+@keyframes ledSnapPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(43, 212, 255, 0.95), 0 0 26px #2bd4ff;
+    transform: scale(1.035);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(43, 212, 255, 0), 0 4px 12px rgba(0, 0, 0, 0.45);
+    transform: scale(1);
+  }
+}
+.cab-order {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #070a14;
+}
+.cab-port {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+}
+.cab-res {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  opacity: 0.9;
+}
+.led-patch-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+.led-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------- Consola lateral FX multicapa ---------- */
+.fx-deck-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.fx-deck-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }

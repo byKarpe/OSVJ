@@ -1,5 +1,31 @@
 # Changelog — OpenSource VJ (OSVJ)
 
+## v0.14.0
+
+### Nuevas funciones profesionales para pantallas LED y Mapeo
+- **Creador de Formas de Pantallas LED (`LED` en menú lateral)**:
+  - Cabinets con Pitch real (`P1.25` hasta `P10.0`), formatos reales (500×500 mm, 500×1000 mm, 600×337.5 mm 16:9, 960×960 mm Outdoor) y orientación **Horizontal / Vertical**.
+  - **Pop-up y calculador real de Procesador de Vídeo** (NovaStar / Brompton / Colorlight): calcula resolución LED real en PX, dimensiones físicas en metros, puertos Ethernet 1G necesarios (`650.000 px/puerto`) y factor de escala frente a la salida del procesador.
+  - **Bloques arrastrables con imán magnético** y animación de pegado al acercar cabinets.
+  - **Guía de patcheo de paneles**: punto de entrada de vídeo configurable (esquinas o clic directo en un cabinet), dirección de señal (Serpiente H/V, Z H/V) y coloreado automático por puerto.
+  - **Generación automática de cortes en Mapeo** con detección de sentido del vídeo y menor zoom posible.
+- **Compositor de salida sincronizado (`MappedOutputCanvas`)**:
+  - 1 solo decodificador de vídeo por capa activa (aunque existan decenas de cabinets), con recorte exacto `src → dst` por cabinet, preview en vivo directo dentro de **Mapeo de salida** y carta de ajuste visible por corte tanto en **Salida Virtual** como en **HDMI**.
+- **Control avanzado de cortes en Mapeo**:
+  - **Selección por cuadro arrastrado (marquee)** y **`Shift + Clic` / `Ctrl + Clic`** para seleccionar varios cortes, **moverlos en grupo** por el lienzo y cambiar masivamente su **entrada de vídeo (Capa / Grupo)**, opacidad, visibilidad o rotación.
+  - **Botón girar/rotar (`↻ +90° / ↺ -90° / 0°`)** por cada corte y en edición masiva.
+  - **Ver capa entera sobre los cortes**: marco interactivo amarillo sobre los cortes para mover y escalar la capa en directo.
+- **Consola lateral `FX`**: nuevo botón en el menú lateral para controlar los efectos de todas las capas simultáneamente.
+- **Layout autoajustable + 16:9 estricto**: paneles laterales con límites proporcionales (`clamp()`) y monitores **EN VIVO** y **PREVIEW** bloqueados a proporción **16:9 exacta** con `container-type: size`.
+- **Confirmación al reemplazar clips arrastrados**: al arrastrar un vídeo desde la biblioteca o Windows sobre una celda ocupada, pregunta antes de sobrescribirlo.
+
+### Correcciones críticas
+- **Salida Virtual / HDMI en pantalla blanca**: `toggle_live_output` pasado a `async fn` (elimina el deadlock de WebView2 en Windows), fondo negro nativo y sincronización directa por eventos Tauri (`push_live_output_state` / `get_live_output_state`).
+- **Botones de cerrar, minimizar y maximizar**: desconectados de `data-tauri-drag-region` y conectados al comando Rust `window_action`.
+- **Carta de ajuste en Mapeo**: solo se muestra al activar el check; desactivada muestra el vídeo en vivo o rejilla neutra.
+- **Menú contextual de WebView2**: bloqueado globalmente fuera de campos de texto.
+- **Panel `FX` vacío**: corregida la mutación insegura de `$state` en `getLayerFx` bajo Svelte 5.
+
 ## v0.13.0
 
 ### Novedades estilo Resolume Arena
