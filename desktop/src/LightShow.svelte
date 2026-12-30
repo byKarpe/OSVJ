@@ -876,13 +876,13 @@
     void reload();
     void loadOflIndex(false);
     const timer = setInterval(async () => {
+      if (!show?.output_enabled) return;
       try {
-        const snapshot = await invoke<Snapshot>('lightshow_snapshot');
-        status = snapshot.status;
+        status = await invoke<UniverseStatus[]>('lightshow_status');
       } catch {
         // el sondeo de estado no debe interrumpir la consola
       }
-    }, 900);
+    }, 1000);
     return () => clearInterval(timer);
   });
 </script>

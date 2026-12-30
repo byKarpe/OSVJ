@@ -620,8 +620,13 @@ export function translated(node: HTMLElement) {
     else if (n.nodeType === Node.ELEMENT_NODE) applyElement(n as Element);
   }
 
-  function apply() {
+  let everTranslated = false;
+
+  function applyFull() {
     if (applying) return;
+    const lang = get(language);
+    if (lang === 'es' && !everTranslated) return;
+    if (lang === 'en') everTranslated = true;
     applying = true;
     try {
       walk(node);
@@ -630,9 +635,26 @@ export function translated(node: HTMLElement) {
     }
   }
 
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((records) => {
     if (applying) return;
-    apply();
+    if (get(language) !== 'en') return;
+    everTranslated = true;
+    applying = true;
+    try {
+      for (const record of records) {
+        if (record.type === 'childList') {
+          for (let i = 0; i < record.addedNodes.length; i += 1) {
+            walk(record.addedNodes[i]);
+          }
+        } else if (record.type === 'characterData') {
+          applyText(record.target as Text);
+        } else if (record.type === 'attributes' && record.target.nodeType === Node.ELEMENT_NODE) {
+          applyElement(record.target as Element);
+        }
+      }
+    } finally {
+      applying = false;
+    }
   });
   observer.observe(node, {
     childList: true,
@@ -642,9 +664,9 @@ export function translated(node: HTMLElement) {
     attributeFilter: TEXT_ATTRS,
   });
   const unsubscribe = language.subscribe(() => {
-    queueMicrotask(apply);
+    queueMicrotask(applyFull);
   });
-  apply();
+  applyFull();
 
   return {
     destroy() {

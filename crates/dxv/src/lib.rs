@@ -80,31 +80,54 @@ pub fn encode_frame(rgba: &[u8], width: u32, height: u32, dxt5: bool) -> Vec<u8>
     let blocks_len = rows as usize * row_bytes;
 
     // Se reserva el paquete completo una sola vez. Cada fila de bloques DXT es
-    // independiente, así que se rellena en paralelo sobre su propio tramo sin
-    // asignaciones intermedias y conservando el orden exacto del formato DXV3.
+    // independiente, así que se rellena en paralelo en un pool acotado para no
+    // saturar el 100% de la CPU durante conversiones en segundo plano.
     let mut packet = vec![0u8; 12 + blocks_len];
     packet[..12].copy_from_slice(&packet_header(blocks_len, dxt5));
-    packet[12..]
-        .par_chunks_mut(row_bytes)
-        .enumerate()
-        .for_each(|(row, out_row)| {
-            let by = row as u32 * 4;
-            let mut color_block = [0u8; 8];
-            let mut alpha_block = [0u8; 8];
-            let mut cursor = 0usize;
-            for column in 0..blocks_x {
-                let bx = column * 4;
-                if dxt5 {
-                    encode_alpha_block(rgba, w, h, bx, by, &mut alpha_block);
-                    out_row[cursor..cursor + 8].copy_from_slice(&alpha_block);
+    let mut encode_rows = || {
+        packet[12..]
+            .par_chunks_mut(row_bytes)
+            .enumerate()
+            .for_each(|(row, out_row)| {
+                let by = row as u32 * 4;
+                let mut color_block = [0u8; 8];
+                let mut alpha_block = [0u8; 8];
+                let mut cursor = 0usize;
+                for column in 0..blocks_x {
+                    let bx = column * 4;
+                    if dxt5 {
+                        encode_alpha_block(rgba, w, h, bx, by, &mut alpha_block);
+                        out_row[cursor..cursor + 8].copy_from_slice(&alpha_block);
+                        cursor += 8;
+                    }
+                    encode_color_block(rgba, w, h, bx, by, dxt5, &mut color_block);
+                    out_row[cursor..cursor + 8].copy_from_slice(&color_block);
                     cursor += 8;
                 }
-                encode_color_block(rgba, w, h, bx, by, dxt5, &mut color_block);
-                out_row[cursor..cursor + 8].copy_from_slice(&color_block);
-                cursor += 8;
-            }
-        });
+            });
+    };
+    if let Some(pool) = encode_thread_pool() {
+        pool.install(encode_rows);
+    } else {
+        encode_rows();
+    }
     packet
+}
+
+/// Pool de hilos acotado para codificación DXT en segundo plano.
+///
+/// Evita que `rayon` global ocupe el 100% de los núcleos mientras el motor
+/// reproduce vídeo o la interfaz responde en directo.
+fn encode_thread_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(background_threads() as usize)
+            .thread_name(|index| format!("osvj-dxv-{index}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
 }
 
 fn pixel(rgba: &[u8], width: u32, height: u32, x: u32, y: u32) -> [u8; 4] {

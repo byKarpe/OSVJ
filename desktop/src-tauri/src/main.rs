@@ -4,7 +4,8 @@ use osvj_dmx::lightshow::{
     FixtureProfile, LightShow, LightShowController, PadInfo, UniverseStatus,
 };
 use osvj_project_model::{
-    BuiltinVisual, Clip, Composition, MediaSource, OutputConfig, SliceConfig, SliceShape,
+    BlendMode, BuiltinVisual, Clip, Composition, CrossfaderSide, Layer, MediaSource, OutputConfig,
+    SliceConfig, SliceShape, TransformConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -596,12 +597,45 @@ struct SettingsDto {
     dxv_height: u32,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct TransformDto {
+    #[serde(default)]
+    x: f32,
+    #[serde(default)]
+    y: f32,
+    #[serde(default = "default_one")]
+    scale: f32,
+    #[serde(default)]
+    rotation: f32,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for TransformDto {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            rotation: 0.0,
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 struct ClipDto {
     name: String,
     kind: String,
     path: Option<String>,
     subtitle: String,
+    speed: f32,
+    loop_play: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -609,6 +643,9 @@ struct LayerDto {
     name: String,
     opacity: f32,
     visible: bool,
+    blend: String,
+    crossfade: String,
+    transform: TransformDto,
     clips: Vec<Option<ClipDto>>,
 }
 
@@ -695,6 +732,10 @@ struct ClipPayload {
     name: String,
     kind: String,
     path: Option<String>,
+    #[serde(default = "default_one")]
+    speed: f32,
+    #[serde(default = "default_true")]
+    loop_play: bool,
 }
 
 #[derive(Deserialize, Clone)]
@@ -702,6 +743,12 @@ struct LayerPayload {
     name: String,
     opacity: f32,
     visible: bool,
+    #[serde(default)]
+    blend: Option<String>,
+    #[serde(default)]
+    crossfade: Option<String>,
+    #[serde(default)]
+    transform: Option<TransformDto>,
     clips: Vec<Option<ClipPayload>>,
 }
 
@@ -746,6 +793,58 @@ fn source_path(source: &MediaSource) -> Option<String> {
     }
 }
 
+fn blend_to_str(mode: BlendMode) -> &'static str {
+    match mode {
+        BlendMode::Normal => "normal",
+        BlendMode::Add => "add",
+        BlendMode::Multiply => "multiply",
+        BlendMode::Screen => "screen",
+        BlendMode::Darken => "darken",
+        BlendMode::Lighten => "lighten",
+        BlendMode::Overlay => "overlay",
+        BlendMode::Difference => "difference",
+        BlendMode::Exclusion => "exclusion",
+        BlendMode::ColorDodge => "color-dodge",
+        BlendMode::ColorBurn => "color-burn",
+        BlendMode::HardLight => "hard-light",
+        BlendMode::SoftLight => "soft-light",
+    }
+}
+
+fn blend_from_str(value: &str) -> BlendMode {
+    match value {
+        "add" => BlendMode::Add,
+        "multiply" => BlendMode::Multiply,
+        "screen" => BlendMode::Screen,
+        "darken" => BlendMode::Darken,
+        "lighten" => BlendMode::Lighten,
+        "overlay" => BlendMode::Overlay,
+        "difference" => BlendMode::Difference,
+        "exclusion" => BlendMode::Exclusion,
+        "color-dodge" => BlendMode::ColorDodge,
+        "color-burn" => BlendMode::ColorBurn,
+        "hard-light" => BlendMode::HardLight,
+        "soft-light" => BlendMode::SoftLight,
+        _ => BlendMode::Normal,
+    }
+}
+
+fn crossfade_to_str(side: CrossfaderSide) -> &'static str {
+    match side {
+        CrossfaderSide::A => "A",
+        CrossfaderSide::B => "B",
+        CrossfaderSide::Off => "Off",
+    }
+}
+
+fn crossfade_from_str(value: &str) -> CrossfaderSide {
+    match value {
+        "A" => CrossfaderSide::A,
+        "B" => CrossfaderSide::B,
+        _ => CrossfaderSide::Off,
+    }
+}
+
 fn clip_dto(clip: Option<&Clip>) -> Option<ClipDto> {
     clip.map(|clip| ClipDto {
         name: clip.name.clone(),
@@ -759,6 +858,8 @@ fn clip_dto(clip: Option<&Clip>) -> Option<ClipDto> {
             MediaSource::Audio(_) => "Audio".to_owned(),
             MediaSource::Sequence { .. } => "Secuencia".to_owned(),
         },
+        speed: clip.speed,
+        loop_play: clip.loop_play,
     })
 }
 
@@ -834,6 +935,14 @@ fn project_dto(comp: &Composition) -> ProjectDto {
                 name: layer.name.clone(),
                 opacity: layer.opacity,
                 visible: layer.visible,
+                blend: blend_to_str(layer.blend).to_owned(),
+                crossfade: crossfade_to_str(layer.crossfade).to_owned(),
+                transform: TransformDto {
+                    x: layer.transform.x,
+                    y: layer.transform.y,
+                    scale: layer.transform.scale,
+                    rotation: layer.transform.rotation,
+                },
                 clips: layer.clips.iter().map(|c| clip_dto(c.as_ref())).collect(),
             })
             .collect(),
@@ -1072,6 +1181,41 @@ fn list_media_impl(path: PathBuf, root: PathBuf) -> Result<ListingDto, String> {
 }
 
 #[tauri::command]
+async fn classify_dropped_files(app: AppHandle, paths: Vec<String>) -> Vec<MediaItemDto> {
+    let mut results = Vec::new();
+    let roots = app.state::<MediaRoots>();
+    let scope = app.asset_protocol_scope();
+    for raw in paths {
+        let input = PathBuf::from(&raw);
+        if !input.is_file() {
+            continue;
+        }
+        let Ok(granted) = roots.grant(&input) else {
+            continue;
+        };
+        let _ = scope.allow_file(&granted);
+        if let Some(parent) = granted.parent() {
+            let _ = scope.allow_directory(parent, false);
+        }
+        if let Some(source) = osvj_media_library::classify_path(&granted) {
+            let name = granted
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| raw.clone());
+            let size = std::fs::metadata(&granted).map(|m| m.len()).unwrap_or(0);
+            results.push(MediaItemDto {
+                path: granted.display().to_string(),
+                name,
+                kind: source_kind(&source).to_owned(),
+                is_dir: false,
+                size,
+            });
+        }
+    }
+    results
+}
+
+#[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
     let picked = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
@@ -1183,11 +1327,29 @@ fn save_project(state: State<'_, BackendState>, project: ProjectPayload) -> Resu
     comp.selected_output = project
         .selected_output
         .min(comp.outputs.len().saturating_sub(1));
+    while comp.layers.len() < project.layers.len() {
+        let next_idx = comp.layers.len() + 1;
+        comp.layers.push(Layer::new(&format!("Capa {next_idx}")));
+    }
     for (li, layer_payload) in project.layers.iter().enumerate() {
         if let Some(layer) = comp.layers.get_mut(li) {
             layer.name = layer_payload.name.clone();
             layer.opacity = layer_payload.opacity.clamp(0.0, 1.0);
             layer.visible = layer_payload.visible;
+            if let Some(blend) = &layer_payload.blend {
+                layer.blend = blend_from_str(blend);
+            }
+            if let Some(crossfade) = &layer_payload.crossfade {
+                layer.crossfade = crossfade_from_str(crossfade);
+            }
+            if let Some(tf) = &layer_payload.transform {
+                layer.transform = TransformConfig {
+                    x: tf.x.clamp(-1.0, 1.0),
+                    y: tf.y.clamp(-1.0, 1.0),
+                    scale: tf.scale.clamp(0.1, 4.0),
+                    rotation: tf.rotation.clamp(-360.0, 360.0),
+                };
+            }
             for (ci, clip) in layer_payload.clips.iter().enumerate() {
                 if let Some(slot) = layer.clips.get_mut(ci) {
                     *slot = match clip {
@@ -1219,6 +1381,8 @@ fn save_project(state: State<'_, BackendState>, project: ProjectPayload) -> Resu
                             source.map(|source| {
                                 let mut c = Clip::new(source);
                                 c.name = dto.name.clone();
+                                c.speed = dto.speed.clamp(0.1, 4.0);
+                                c.loop_play = dto.loop_play;
                                 c
                             })
                         }
@@ -1453,6 +1617,116 @@ fn lightshow_snapshot(state: State<'_, LightShowHandle>) -> Result<LightShowSnap
 }
 
 #[tauri::command]
+fn lightshow_status(state: State<'_, LightShowHandle>) -> Result<Vec<UniverseStatus>, String> {
+    let controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    Ok(controller.universe_status())
+}
+
+#[derive(Serialize, Clone)]
+struct MonitorDto {
+    index: usize,
+    name: String,
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    scale_factor: f64,
+    is_primary: bool,
+}
+
+#[tauri::command]
+fn list_monitors(app: AppHandle) -> Vec<MonitorDto> {
+    let primary = app.primary_monitor().ok().flatten();
+    let primary_pos = primary.as_ref().map(|m| (m.position().x, m.position().y));
+    app.available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(index, monitor)| {
+            let size = monitor.size();
+            let pos = monitor.position();
+            let raw_name = monitor
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Pantalla {}", index + 1));
+            let is_primary = primary_pos == Some((pos.x, pos.y));
+            MonitorDto {
+                index,
+                name: raw_name,
+                width: size.width,
+                height: size.height,
+                x: pos.x,
+                y: pos.y,
+                scale_factor: monitor.scale_factor(),
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn toggle_live_output(
+    app: AppHandle,
+    monitor: Option<usize>,
+    width: Option<u32>,
+    height: Option<u32>,
+    fullscreen: Option<bool>,
+) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window("live-output") {
+        let _ = existing.close();
+        return Ok(false);
+    }
+    let req_w = width.unwrap_or(1280).clamp(320, 7680) as f64;
+    let req_h = height.unwrap_or(720).clamp(180, 4320) as f64;
+    let target_monitor = monitor.and_then(|idx| {
+        app.available_monitors()
+            .ok()
+            .and_then(|list| list.into_iter().nth(idx))
+    });
+    let want_fullscreen = fullscreen.unwrap_or(target_monitor.is_some());
+
+    // Usamos "index.html" sin query string para que el asset resolver de Tauri
+    // lo cargue siempre en builds release (OutputWindow se detecta por label).
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "live-output",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title(if let Some(m) = &target_monitor {
+        format!(
+            "OSVJ · Salida en vivo ({})",
+            m.name().cloned().unwrap_or_else(|| "Externa".to_owned())
+        )
+    } else {
+        format!("OSVJ · Salida Virtual ({}×{})", req_w as u32, req_h as u32)
+    })
+    .inner_size(req_w, req_h)
+    .decorations(!want_fullscreen)
+    .resizable(true);
+
+    if let Some(m) = &target_monitor {
+        let pos = m.position();
+        let size = m.size();
+        let scale = m.scale_factor().max(0.5);
+        builder = builder
+            .position(pos.x as f64 / scale, pos.y as f64 / scale)
+            .inner_size(size.width as f64 / scale, size.height as f64 / scale);
+    }
+
+    let window = builder
+        .build()
+        .map_err(|err| format!("No se pudo abrir la ventana de salida: {err}"))?;
+    if want_fullscreen {
+        let _ = window.set_fullscreen(true);
+    }
+    let _ = window.set_focus();
+    Ok(true)
+}
+
+#[tauri::command]
 fn lightshow_apply_config(
     state: State<'_, LightShowHandle>,
     show: LightShow,
@@ -1575,11 +1849,16 @@ fn main() {
         .name("osvj-lightshow".to_owned())
         .spawn(move || {
             loop {
-                std::thread::sleep(Duration::from_millis(25));
-                if let Ok(mut controller) = tick_lightshow.lock() {
+                let active = if let Ok(mut controller) = tick_lightshow.lock() {
                     controller.tick(Instant::now());
                     let _ = controller.save_if_dirty(false);
-                }
+                    controller.show().output_enabled
+                } else {
+                    false
+                };
+                // Cuando la salida DMX está apagada dormimos 250 ms en lugar de
+                // despertar 40 veces por segundo innecesariamente.
+                std::thread::sleep(Duration::from_millis(if active { 28 } else { 250 }));
             }
         });
     tauri::Builder::default()
@@ -1601,6 +1880,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             list_media,
+            classify_dropped_files,
             pick_folder,
             pick_video,
             thumbnail,
@@ -1612,7 +1892,10 @@ fn main() {
             save_settings,
             dxv_missing,
             convert_video,
+            list_monitors,
+            toggle_live_output,
             lightshow_snapshot,
+            lightshow_status,
             lightshow_apply_config,
             lightshow_apply_pad,
             lightshow_set_override,

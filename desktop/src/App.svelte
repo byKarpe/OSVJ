@@ -5,7 +5,13 @@
   import logoFull from './assets/logo-full.png';
   import logoMark from './assets/logo-mark.png';
   import LightShow from './LightShow.svelte';
+  import LiveComposite, {
+    type CompositeFx,
+    type CompositeLayer,
+    type CompositeTransform,
+  } from './LiveComposite.svelte';
   import { language, initLanguage, setLanguage, locale, translated } from './i18n';
+  import { THEMES, loadSavedTheme, saveTheme, type ThemeId } from './themes';
 
   interface DriveDto {
     name: string;
@@ -22,11 +28,16 @@
     kind: string;
     path: string | null;
     subtitle: string;
+    speed: number;
+    loop_play: boolean;
   }
   interface LayerDto {
     name: string;
     opacity: number;
     visible: boolean;
+    blend: string;
+    crossfade: string;
+    transform: CompositeTransform;
     clips: (ClipDto | null)[];
   }
   interface ProjectMediaDto {
@@ -137,6 +148,22 @@
     cached: boolean;
     version: string;
   }
+  interface MonitorDto {
+    index: number;
+    name: string;
+    width: number;
+    height: number;
+    x: number;
+    y: number;
+    scale_factor: number;
+    is_primary: boolean;
+  }
+  interface ContextMenuState {
+    x: number;
+    y: number;
+    layer: number;
+    column: number | null;
+  }
 
   type Panel = 'convert' | 'settings' | 'mapping';
 
@@ -146,6 +173,69 @@
     { label: 'Inf. der.', offset: 4 },
     { label: 'Inf. izq.', offset: 6 },
   ] as const;
+
+  const blendModes = [
+    { id: 'normal', label: 'Normal' },
+    { id: 'add', label: 'Sumar (Add)' },
+    { id: 'screen', label: 'Trama (Screen)' },
+    { id: 'multiply', label: 'Multiplicar' },
+    { id: 'lighten', label: 'Aclarar' },
+    { id: 'darken', label: 'Oscurecer' },
+    { id: 'overlay', label: 'Superponer' },
+    { id: 'difference', label: 'Diferencia' },
+    { id: 'exclusion', label: 'Exclusión' },
+    { id: 'hard-light', label: 'Luz dura' },
+    { id: 'soft-light', label: 'Luz suave' },
+  ] as const;
+
+  function defaultFx(): CompositeFx {
+    return {
+      brightness: 1,
+      contrast: 1,
+      saturation: 1,
+      hue: 0,
+      blur: 0,
+      invert: 0,
+      grayscale: 0,
+      sepia: 0,
+      strobe: 0,
+      border: 0,
+      borderColor: '#c04bff',
+      vignette: 0,
+      scanlines: 0,
+      glitch: 0,
+      mirrorX: false,
+      mirrorY: false,
+      zoomPulse: 0,
+    };
+  }
+
+  function hasActiveFx(layerIndex: number): boolean {
+    const fx = layerFx[layerIndex];
+    if (!fx) return false;
+    return (
+      Math.abs(fx.brightness - 1) > 0.01 ||
+      Math.abs(fx.contrast - 1) > 0.01 ||
+      Math.abs(fx.saturation - 1) > 0.01 ||
+      Math.abs(fx.hue) > 1 ||
+      fx.blur > 0.1 ||
+      fx.invert > 0.01 ||
+      fx.grayscale > 0.01 ||
+      fx.sepia > 0.01 ||
+      fx.strobe > 0.01 ||
+      fx.border > 0.01 ||
+      fx.vignette > 0.01 ||
+      fx.scanlines > 0.01 ||
+      fx.glitch > 0.01 ||
+      fx.mirrorX ||
+      fx.mirrorY ||
+      fx.zoomPulse > 0.01
+    );
+  }
+
+  function defaultTransform(): CompositeTransform {
+    return { x: 0, y: 0, scale: 1, rotation: 0 };
+  }
 
   const icons: Record<string, string> = {
     studio:
@@ -188,10 +278,383 @@
   let thumbs = $state<Record<string, string>>({});
   let activeCell = $state<{ layer: number; column: number } | null>({ layer: 0, column: 0 });
   let liveClips = $state<Record<number, LiveClip>>({});
+  let soloLayer = $state<number | null>(null);
+  let layerFx = $state<Record<number, CompositeFx>>({});
   let activeColumn = $state<number | null>(null);
   let playing = $state(false);
   let blackout = $state(false);
+  let beatIndex = $state(0);
+  let tapTimes: number[] = [];
+  let outputWindowOpen = $state(false);
+  let outputChannel: BroadcastChannel | null = null;
+  let dragMediaItem = $state<MediaItemDto | null>(null);
+  let dropTargetCell = $state<{ layer: number; column: number } | null>(null);
+  let pointerDrag = $state<{ item: MediaItemDto; x: number; y: number } | null>(null);
+  let pointerDragCandidate: { item: MediaItemDto; startX: number; startY: number } | null = null;
+  let suppressNextCardClick = false;
+  let osDragActive = $state(false);
+  let searchInputEl = $state<HTMLInputElement | null>(null);
+  let inspectorTab = $state<'clip' | 'layer' | 'fx'>('clip');
+  let theme = $state<ThemeId>(loadSavedTheme());
+  let monitorsHeight = $state<number>(loadSavedNumber('osvj.monitorsHeight', 185, 105, 440));
+  let previewWidth = $state<number>(loadSavedNumber('osvj.previewWidth', 240, 140, 520));
+  let leftWidth = $state<number>(loadSavedNumber('osvj.leftWidth', 268, 180, 440));
+  let rightWidth = $state<number>(loadSavedNumber('osvj.rightWidth', 292, 220, 460));
+  let resizingSplit = $state<'h' | 'v' | null>(null);
+  let monitors = $state<MonitorDto[]>([]);
+  let selectedOutputMonitor = $state<number | null>(null);
+  let outputWidthPx = $state<number>(1280);
+  let outputHeightPx = $state<number>(720);
+  let outputFullscreen = $state<boolean>(false);
+  let outputMenuOpen = $state<boolean>(false);
+  let contextMenu = $state<ContextMenuState | null>(null);
+  let lastRightClick: { key: string; time: number } = { key: '', time: 0 };
   let menuOpen = $state(false);
+
+  function getWindowHandle(): Window | null {
+    if (appWindow) return appWindow;
+    try {
+      appWindow = getCurrentWindow();
+      return appWindow;
+    } catch {
+      return null;
+    }
+  }
+
+  async function windowClose(event: MouseEvent) {
+    event.stopPropagation();
+    try {
+      await getWindowHandle()?.close();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function windowMinimize(event: MouseEvent) {
+    event.stopPropagation();
+    try {
+      await getWindowHandle()?.minimize();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function windowToggleMaximize(event?: MouseEvent) {
+    event?.stopPropagation();
+    try {
+      await getWindowHandle()?.toggleMaximize();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function refreshMonitors() {
+    try {
+      monitors = await invoke<MonitorDto[]>('list_monitors');
+    } catch {
+      monitors = [];
+    }
+  }
+
+  function startLeftResize(event: PointerEvent) {
+    event.preventDefault();
+    resizingSplit = 'v';
+    const startX = event.clientX;
+    const startW = leftWidth;
+    const onMove = (e: PointerEvent) => {
+      leftWidth = Math.round(Math.min(440, Math.max(180, startW + (e.clientX - startX))));
+    };
+    const onUp = () => {
+      resizingSplit = null;
+      window.removeEventListener('pointermove', onMove);
+      try {
+        localStorage.setItem('osvj.leftWidth', String(leftWidth));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
+  function startRightResize(event: PointerEvent) {
+    event.preventDefault();
+    resizingSplit = 'v';
+    const startX = event.clientX;
+    const startW = rightWidth;
+    const onMove = (e: PointerEvent) => {
+      rightWidth = Math.round(Math.min(460, Math.max(220, startW - (e.clientX - startX))));
+    };
+    const onUp = () => {
+      resizingSplit = null;
+      window.removeEventListener('pointermove', onMove);
+      try {
+        localStorage.setItem('osvj.rightWidth', String(rightWidth));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
+  function resetLayout() {
+    leftWidth = 268;
+    rightWidth = 292;
+    monitorsHeight = 185;
+    previewWidth = 240;
+    try {
+      localStorage.removeItem('osvj.leftWidth');
+      localStorage.removeItem('osvj.rightWidth');
+      localStorage.removeItem('osvj.monitorsHeight');
+      localStorage.removeItem('osvj.previewWidth');
+    } catch {
+      // ignore
+    }
+    showToast('Diseño de paneles restablecido');
+  }
+
+  function handleRightClickTarget(event: MouseEvent, layerIndex: number, columnIndex: number | null) {
+    event.preventDefault();
+    event.stopPropagation();
+    const key = `${layerIndex}:${columnIndex ?? 'layer'}`;
+    const now = performance.now();
+    const isDoubleRight = lastRightClick.key === key && now - lastRightClick.time < 420;
+    lastRightClick = { key, time: isDoubleRight ? 0 : now };
+
+    if (isDoubleRight) {
+      const menuW = 220;
+      const menuH = 260;
+      const x = Math.min(event.clientX, window.innerWidth - menuW - 12);
+      const y = Math.min(event.clientY, window.innerHeight - menuH - 12);
+      contextMenu = { x: Math.max(8, x), y: Math.max(8, y), layer: layerIndex, column: columnIndex };
+      return;
+    }
+
+    // 1 clic derecho: muestra PREVIEW sin borrar nada.
+    contextMenu = null;
+    if (columnIndex !== null) {
+      selectCell(layerIndex, columnIndex);
+      const clip = project?.layers[layerIndex]?.clips?.[columnIndex];
+      if (clip) showToast(`Preview: ${clip.name}`);
+    } else {
+      const activeCol = liveClips[layerIndex]?.column ?? 0;
+      selectCell(layerIndex, activeCol);
+      const clip = project?.layers[layerIndex]?.clips?.[activeCol];
+      if (clip) showToast(`Preview Capa ${layerIndex + 1}: ${clip.name}`);
+    }
+  }
+
+  function removeLayerAt(layerIndex: number) {
+    if (!project || project.layers.length <= 1) {
+      showToast('Debe quedar al menos una capa');
+      return;
+    }
+    project.layers.splice(layerIndex, 1);
+    const nextLive: Record<number, LiveClip> = {};
+    for (const [k, v] of Object.entries(liveClips)) {
+      const idx = Number(k);
+      if (idx < layerIndex) nextLive[idx] = v;
+      else if (idx > layerIndex) nextLive[idx - 1] = v;
+    }
+    liveClips = nextLive;
+    if (soloLayer === layerIndex) soloLayer = null;
+    else if (soloLayer !== null && soloLayer > layerIndex) soloLayer -= 1;
+    if (activeCell) {
+      activeCell = {
+        layer: Math.min(activeCell.layer, project.layers.length - 1),
+        column: activeCell.column,
+      };
+    }
+    showToast(`Capa ${layerIndex + 1} eliminada`);
+  }
+
+  function applyFxPreset(layerIndex: number, preset: 'strobe' | 'glitch' | 'neon' | 'bw' | 'clear') {
+    if (preset === 'clear') {
+      resetLayerFx(layerIndex);
+      return;
+    }
+    const base = defaultFx();
+    if (preset === 'strobe') {
+      layerFx = { ...layerFx, [layerIndex]: { ...base, strobe: 0.55, contrast: 1.35, zoomPulse: 0.35 } };
+      showToast('Preset: Club Strobe');
+    } else if (preset === 'glitch') {
+      layerFx = { ...layerFx, [layerIndex]: { ...base, glitch: 0.75, scanlines: 0.45, contrast: 1.25 } };
+      showToast('Preset: Cyber Glitch');
+    } else if (preset === 'neon') {
+      layerFx = {
+        ...layerFx,
+        [layerIndex]: { ...base, border: 0.45, borderColor: '#00f5d4', saturation: 1.65, vignette: 0.4 },
+      };
+      showToast('Preset: Neon Retro');
+    } else if (preset === 'bw') {
+      layerFx = { ...layerFx, [layerIndex]: { ...base, grayscale: 1, contrast: 1.75, vignette: 0.5 } };
+      showToast('Preset: B&N Alto Contraste');
+    }
+  }
+
+  function loadSavedNumber(key: string, fallback: number, min: number, max: number): number {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) return Math.min(max, Math.max(min, parsed));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return fallback;
+  }
+
+  function applyTheme(id: ThemeId) {
+    theme = id;
+    saveTheme(id);
+    const label = THEMES.find((t) => t.id === id)?.name ?? id;
+    showToast(`Tema: ${label}`);
+  }
+
+  function cycleTheme() {
+    const idx = THEMES.findIndex((t) => t.id === theme);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    if (next) applyTheme(next.id);
+  }
+
+  function startHorizontalResize(event: PointerEvent) {
+    event.preventDefault();
+    resizingSplit = 'h';
+    const startY = event.clientY;
+    const startHeight = monitorsHeight;
+    const onMove = (e: PointerEvent) => {
+      monitorsHeight = Math.round(Math.min(440, Math.max(105, startHeight + (e.clientY - startY))));
+    };
+    const onUp = () => {
+      resizingSplit = null;
+      window.removeEventListener('pointermove', onMove);
+      try {
+        localStorage.setItem('osvj.monitorsHeight', String(monitorsHeight));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
+  function startVerticalResize(event: PointerEvent) {
+    event.preventDefault();
+    resizingSplit = 'v';
+    const startX = event.clientX;
+    const startWidth = previewWidth;
+    const onMove = (e: PointerEvent) => {
+      // Arrastrar a la izquierda agranda PREVIEW; a la derecha agranda EN VIVO.
+      previewWidth = Math.round(Math.min(520, Math.max(140, startWidth - (e.clientX - startX))));
+    };
+    const onUp = () => {
+      resizingSplit = null;
+      window.removeEventListener('pointermove', onMove);
+      try {
+        localStorage.setItem('osvj.previewWidth', String(previewWidth));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
+  function hitTestCell(clientX: number, clientY: number): { layer: number; column: number } | null {
+    const elements = document.elementsFromPoint(clientX, clientY);
+    for (const el of elements) {
+      const cellEl = (el as HTMLElement).closest?.('.cell[data-layer][data-col]') as HTMLElement | null;
+      if (cellEl) {
+        const layer = Number(cellEl.dataset.layer);
+        const column = Number(cellEl.dataset.col);
+        if (Number.isInteger(layer) && Number.isInteger(column)) {
+          return { layer, column };
+        }
+      }
+    }
+    return null;
+  }
+
+  function startLibraryPointerDrag(event: PointerEvent, item: MediaItemDto) {
+    if (event.button !== 0 || item.is_dir) return;
+    pointerDragCandidate = { item, startX: event.clientX, startY: event.clientY };
+    const onMove = (e: PointerEvent) => {
+      if (!pointerDragCandidate) return;
+      const dist = Math.hypot(e.clientX - pointerDragCandidate.startX, e.clientY - pointerDragCandidate.startY);
+      if (!pointerDrag && dist < 6) return;
+      pointerDrag = { item: pointerDragCandidate.item, x: e.clientX, y: e.clientY };
+      dropTargetCell = hitTestCell(e.clientX, e.clientY);
+    };
+    const onUp = (e: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      if (pointerDrag) {
+        const hit = hitTestCell(e.clientX, e.clientY);
+        if (hit) {
+          assignItemToCell(pointerDrag.item, hit.layer, hit.column);
+        }
+        suppressNextCardClick = true;
+        setTimeout(() => {
+          suppressNextCardClick = false;
+        }, 60);
+      }
+      pointerDragCandidate = null;
+      pointerDrag = null;
+      dropTargetCell = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  }
+
+  async function handleOsDrop(paths: string[], physX: number, physY: number) {
+    osDragActive = false;
+    dropTargetCell = null;
+    if (!project || paths.length === 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const hit = hitTestCell(physX / dpr, physY / dpr) ?? hitTestCell(physX, physY) ?? activeCell ?? { layer: 0, column: 0 };
+    try {
+      const items = await invoke<MediaItemDto[]>('classify_dropped_files', { paths });
+      if (items.length === 0) {
+        showToast('Ningún archivo arrastrado es un medio compatible');
+        return;
+      }
+      const cols = project.columns || 8;
+      let placed = 0;
+      for (let i = 0; i < items.length; i += 1) {
+        const col = hit.column + i;
+        if (col >= cols) break;
+        assignItemToCell(items[i], hit.layer, col);
+        placed += 1;
+      }
+      ensureThumbs(items);
+      if (placed > 1) {
+        showToast(`${placed} clips añadidos en Capa ${hit.layer + 1}`);
+      }
+    } catch (err) {
+      showToast(`No se pudieron importar los archivos: ${String(err)}`);
+    }
+  }
+
+  function addLayer() {
+    if (!project) return;
+    const idx = project.layers.length + 1;
+    project.layers.push({
+      name: `Capa ${idx}`,
+      opacity: 1,
+      visible: true,
+      blend: 'normal',
+      crossfade: 'Off',
+      transform: defaultTransform(),
+      clips: Array.from({ length: project.columns }, () => null),
+    });
+    showToast(`Capa ${idx} añadida`);
+  }
+
+  function resyncBeat() {
+    beatIndex = 0;
+    showToast('Compás resincronizado');
+  }
   let toast = $state<string | null>(null);
   let convertPath = $state<string | null>(null);
   let convertBusy = $state(false);
@@ -292,26 +755,203 @@
   );
 
   let liveTop = $derived(
-    [...liveLayers].reverse().find((entry) => entry.live !== null) ?? null,
+    [...liveLayers]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.live !== null &&
+          entry.layer.visible &&
+          (soloLayer === null || soloLayer === entry.index),
+      ) ?? null,
   );
 
-  let liveSrc = $derived(
-    liveTop?.live && canPreview(liveTop.live.clip.kind, liveTop.live.clip.path)
-      ? convertFileSrc(liveTop.live.clip.path as string)
-      : null,
+  let compositeLayers = $derived<CompositeLayer[]>(
+    project
+      ? project.layers.map((layer, index) => {
+          const live = liveClips[index]?.clip ?? null;
+          return {
+            index,
+            name: layer.name,
+            opacity: layer.opacity,
+            visible: layer.visible,
+            blend: layer.blend || 'normal',
+            crossfade: layer.crossfade || 'Off',
+            transform: layer.transform ?? defaultTransform(),
+            fx: layerFx[index] ?? defaultFx(),
+            clip: live
+              ? {
+                  name: live.name,
+                  kind: live.kind,
+                  path: live.path,
+                  speed: live.speed ?? 1,
+                  loop_play: live.loop_play ?? true,
+                }
+              : null,
+          };
+        })
+      : [],
   );
 
   let liveCount = $derived(liveLayers.filter((entry) => entry.live !== null).length);
 
-  let activeLayerName = $derived(
-    activeCell && project ? (project.layers[activeCell.layer]?.name ?? '') : '',
+  let activeLayer = $derived(
+    activeCell && project ? (project.layers[activeCell.layer] ?? null) : null,
   );
+
+  let activeLayerName = $derived(activeLayer?.name ?? '');
 
   let activeCellClip = $derived(
     activeCell && project
       ? (project.layers[activeCell.layer]?.clips?.[activeCell.column] ?? null)
       : null,
   );
+
+  function getLayerFx(layerIndex: number): CompositeFx {
+    if (!layerFx[layerIndex]) {
+      layerFx = { ...layerFx, [layerIndex]: defaultFx() };
+    }
+    return layerFx[layerIndex];
+  }
+
+  function updateLayerFx(layerIndex: number, patch: Partial<CompositeFx>) {
+    const current = layerFx[layerIndex] ?? defaultFx();
+    layerFx = { ...layerFx, [layerIndex]: { ...current, ...patch } };
+  }
+
+  function resetLayerFx(layerIndex: number) {
+    layerFx = { ...layerFx, [layerIndex]: defaultFx() };
+    showToast(`FX de Capa ${layerIndex + 1} reiniciados`);
+  }
+
+  function resetLayerTransform(layerIndex: number) {
+    const layer = project?.layers[layerIndex];
+    if (!layer) return;
+    layer.transform = defaultTransform();
+    showToast(`Transformación de Capa ${layerIndex + 1} reiniciada`);
+  }
+
+  function cycleCrossfade(layerIndex: number) {
+    const layer = project?.layers[layerIndex];
+    if (!layer) return;
+    layer.crossfade = layer.crossfade === 'Off' ? 'A' : layer.crossfade === 'A' ? 'B' : 'Off';
+  }
+
+  function toggleSolo(layerIndex: number) {
+    soloLayer = soloLayer === layerIndex ? null : layerIndex;
+  }
+
+  function clearLayer(layerIndex: number) {
+    if (!liveClips[layerIndex]) return;
+    const next = { ...liveClips };
+    delete next[layerIndex];
+    liveClips = next;
+    if (Object.keys(next).length === 0) {
+      activeColumn = null;
+      playing = false;
+    }
+  }
+
+  function clearCell(layerIndex: number, columnIndex: number) {
+    const layer = project?.layers[layerIndex];
+    if (!layer || !layer.clips[columnIndex]) return;
+    layer.clips[columnIndex] = null;
+    if (liveClips[layerIndex]?.column === columnIndex) {
+      clearLayer(layerIndex);
+    }
+    showToast(`Celda borrada · Capa ${layerIndex + 1} · Col ${columnIndex + 1}`);
+  }
+
+  function tapTempo() {
+    if (!project) return;
+    const now = performance.now();
+    if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 2200) {
+      tapTimes = [];
+    }
+    tapTimes.push(now);
+    if (tapTimes.length > 6) tapTimes.shift();
+    if (tapTimes.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < tapTimes.length; i += 1) {
+        sum += tapTimes[i] - tapTimes[i - 1];
+      }
+      const avgMs = sum / (tapTimes.length - 1);
+      const bpm = Math.round((60000 / avgMs) * 2) / 2;
+      project.bpm = Math.min(240, Math.max(40, bpm));
+    }
+    beatIndex = 0;
+  }
+
+  function scaleBpm(factor: number) {
+    if (!project) return;
+    project.bpm = Math.min(240, Math.max(40, Math.round(project.bpm * factor * 2) / 2));
+  }
+
+  async function toggleLiveOutput(forceOpen = false) {
+    try {
+      if (forceOpen && outputWindowOpen) {
+        await invoke<boolean>('toggle_live_output', {
+          monitor: selectedOutputMonitor,
+          width: outputWidthPx,
+          height: outputHeightPx,
+          fullscreen: outputFullscreen,
+        });
+      }
+      const opened = await invoke<boolean>('toggle_live_output', {
+        monitor: selectedOutputMonitor,
+        width: outputWidthPx,
+        height: outputHeightPx,
+        fullscreen: outputFullscreen,
+      });
+      outputWindowOpen = opened;
+      outputMenuOpen = false;
+      if (opened) {
+        broadcastOutputState();
+        setTimeout(() => broadcastOutputState(), 250);
+        const targetLabel =
+          selectedOutputMonitor !== null
+            ? monitors[selectedOutputMonitor]?.name ?? `Monitor ${selectedOutputMonitor + 1}`
+            : `Salida Virtual (${outputWidthPx}×${outputHeightPx})`;
+        showToast(`Salida en vivo conectada: ${targetLabel}`);
+      } else {
+        showToast('Ventana de salida en vivo cerrada');
+      }
+    } catch (err) {
+      showToast(`Salida en vivo: ${String(err)}`);
+    }
+  }
+
+  function broadcastOutputState() {
+    if (!outputChannel || !project) return;
+    outputChannel.postMessage({
+      type: 'state',
+      layers: JSON.parse(JSON.stringify(compositeLayers)),
+      masterOpacity: project.master_opacity,
+      crossfader: project.crossfader,
+      soloLayer,
+      playing: playing && appMode === 'studio',
+      blackout,
+      bpm: project.bpm,
+    });
+  }
+
+  function previewVideoSync(node: HTMLVideoElement, shouldPlay: boolean) {
+    function apply(active: boolean) {
+      if (active) {
+        if (node.paused) void node.play().catch(() => {});
+      } else if (!node.paused) {
+        node.pause();
+      }
+    }
+    apply(shouldPlay);
+    return {
+      update(next: boolean) {
+        apply(next);
+      },
+      destroy() {
+        node.pause();
+      },
+    };
+  }
 
   function showToast(message: string) {
     toast = message;
@@ -619,9 +1259,10 @@
   function stopMapDrag() {
     mapDrag = null;
     window.removeEventListener('pointermove', onMapPointerMove);
+    flushSlicePreview();
   }
 
-  const PREVIEW_INTERVAL_MS = 45;
+  const PREVIEW_INTERVAL_MS = 120;
 
   function formatClock(date: Date): string {
     const pad = (value: number) => String(value).padStart(2, '0');
@@ -675,7 +1316,9 @@
       slicePreview = null;
       return;
     }
-    const clock = clockText;
+    // Solo se suscribe al reloj cuando la carta de ajuste está activa para evitar
+    // renderizar PNGs en CPU cada segundo cuando el usuario está editando cortes.
+    const clock = output.test_pattern ? clockText : '--:--:--';
     const sliceIndex = Math.min(Math.max(selectedSlice, 0), output.slices.length - 1);
     const slice = output.slices[sliceIndex];
     const payload = JSON.parse(JSON.stringify(output)) as OutputDto;
@@ -688,6 +1331,29 @@
       slice_size: slice ? `${Math.round(slice.dst[2])} x ${Math.round(slice.dst[3])}` : '---',
     };
     queueSlicePreview({ output: payload, info });
+  });
+
+  $effect(() => {
+    if (!project) return;
+    // Sincroniza estado hacia la ventana de salida en vivo sin polling.
+    void compositeLayers;
+    void project.master_opacity;
+    void project.crossfader;
+    void soloLayer;
+    void playing;
+    void blackout;
+    void appMode;
+    broadcastOutputState();
+  });
+
+  $effect(() => {
+    if (!playing || blackout || appMode !== 'studio' || !project) return;
+    const bpm = Math.min(240, Math.max(40, Number(project.bpm) || 120));
+    const intervalMs = Math.round(60000 / bpm);
+    const beatTimer = setInterval(() => {
+      beatIndex = (beatIndex + 1) % 4;
+    }, intervalMs);
+    return () => clearInterval(beatTimer);
   });
 
   function formatSize(bytes: number): string {
@@ -1062,8 +1728,9 @@
   function stopAll() {
     liveClips = {};
     activeColumn = null;
+    soloLayer = null;
     playing = false;
-    showToast('Todas las capas detenidas');
+    showToast('Todas las capas detenidas (X)');
   }
 
   function togglePlay() {
@@ -1075,22 +1742,31 @@
     showToast(playing ? 'Reloj en marcha' : 'Reloj en pausa');
   }
 
-  function assignSelectedToCell() {
-    if (!project || !selectedItem || selectedItem.is_dir) return;
-    const target = activeCell ?? { layer: 0, column: 0 };
-    const layer = project.layers[target.layer];
+  function assignItemToCell(item: MediaItemDto, layerIndex: number, columnIndex: number) {
+    if (!project || item.is_dir) return;
+    const layer = project.layers[layerIndex];
     if (!layer) return;
     const clip: ClipDto = {
-      name: selectedItem.name,
-      kind: selectedItem.kind,
-      path: selectedItem.path,
-      subtitle: kindLabel(selectedItem.kind),
+      name: item.name,
+      kind: item.kind,
+      path: item.path,
+      subtitle: kindLabel(item.kind),
+      speed: 1,
+      loop_play: true,
     };
-    layer.clips[target.column] = clip;
-    if (!project.media.some((m) => m.path === selectedItem?.path)) {
-      project.media.push({ name: selectedItem.name, kind: selectedItem.kind, path: selectedItem.path });
+    layer.clips[columnIndex] = clip;
+    if (!project.media.some((m) => m.path === item.path)) {
+      project.media.push({ name: item.name, kind: item.kind, path: item.path });
     }
-    showToast(`«${selectedItem.name}» en ${layer.name} · Columna ${target.column + 1}`);
+    activeCell = { layer: layerIndex, column: columnIndex };
+    setPreview(clip.name, clip.kind, clip.path, clip.path ?? clip.subtitle);
+    showToast(`«${item.name}» en ${layer.name} · Columna ${columnIndex + 1}`);
+  }
+
+  function assignSelectedToCell() {
+    if (!selectedItem || selectedItem.is_dir) return;
+    const target = activeCell ?? { layer: 0, column: 0 };
+    assignItemToCell(selectedItem, target.layer, target.column);
   }
 
   async function persistProject() {
@@ -1106,8 +1782,19 @@
             name: layer.name,
             opacity: layer.opacity,
             visible: layer.visible,
+            blend: layer.blend || 'normal',
+            crossfade: layer.crossfade || 'Off',
+            transform: layer.transform ?? defaultTransform(),
             clips: layer.clips.map((clip) =>
-              clip ? { name: clip.name, kind: clip.kind, path: clip.path } : null,
+              clip
+                ? {
+                    name: clip.name,
+                    kind: clip.kind,
+                    path: clip.path,
+                    speed: clip.speed ?? 1,
+                    loop_play: clip.loop_play ?? true,
+                  }
+                : null,
             ),
           })),
           outputs: project.outputs.map((output) => ({
@@ -1198,55 +1885,151 @@
   onMount(() => {
     initLanguage();
     refreshResources();
+    if (typeof BroadcastChannel !== 'undefined') {
+      outputChannel = new BroadcastChannel('osvj-live-output');
+      outputChannel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+        if (event.data?.type === 'request-state') {
+          broadcastOutputState();
+        }
+      };
+    }
     const timer = setInterval(() => {
       refreshResources();
-      clockText = formatClock(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
+      // Solo actualiza el reloj si el panel de mapeo está abierto con carta de ajuste.
+      if (panel === 'mapping' && activeOutput?.test_pattern) {
+        clockText = formatClock(new Date());
+      }
+    }, 1500);
+
+    const onGlobalKeydown = (event: KeyboardEvent) => {
+      if (phase !== 'ready' || appMode !== 'studio') return;
+      const target = event.target as HTMLElement | null;
+      const isEditing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputEl?.focus();
+        searchInputEl?.select();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void persistProject();
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (contextMenu) contextMenu = null;
+        else if (outputMenuOpen) outputMenuOpen = false;
+        else if (menuOpen) menuOpen = false;
+        else if (panel) panel = null;
+        return;
+      }
+      if (isEditing) return;
+
+      if (event.code === 'Space') {
+        event.preventDefault();
+        togglePlay();
+      } else if (event.key === 'b' || event.key === 'B') {
+        event.preventDefault();
+        blackout = !blackout;
+      } else if (event.key === 't' || event.key === 'T') {
+        event.preventDefault();
+        tapTempo();
+      } else if (event.key >= '1' && event.key <= '8' && project) {
+        const col = Number(event.key) - 1;
+        if (col < project.columns) {
+          event.preventDefault();
+          triggerColumn(col);
+        }
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeydown);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('keydown', onGlobalKeydown);
+      outputChannel?.close();
+      outputChannel = null;
+    };
   });
 
-  onMount(async () => {
+  onMount(() => {
+    let unlistenDragDrop: (() => void) | null = null;
     try {
       appWindow = getCurrentWindow();
     } catch {
       appWindow = null;
     }
-    try {
-      const data = await invoke<BootstrapDto>('bootstrap');
-      boot = data;
-      project = data.project;
-      settings = data.settings;
-      if (!project.outputs || project.outputs.length === 0) {
-        project.outputs = [
-          makeOutput(1, data.settings.work_size?.[0] || 1280, data.settings.work_size?.[1] || 720),
-        ];
-        project.selected_output = 0;
+    void (async () => {
+      if (appWindow) {
+        try {
+          unlistenDragDrop = await appWindow.onDragDropEvent((event) => {
+            if (appMode !== 'studio') return;
+            const payload = event.payload;
+            if (payload.type === 'enter' || payload.type === 'over') {
+              osDragActive = true;
+              const dpr = window.devicePixelRatio || 1;
+              const pos = payload.position;
+              dropTargetCell = hitTestCell(pos.x / dpr, pos.y / dpr) ?? hitTestCell(pos.x, pos.y);
+            } else if (payload.type === 'leave') {
+              osDragActive = false;
+              dropTargetCell = null;
+            } else if (payload.type === 'drop') {
+              void handleOsDrop(payload.paths, payload.position.x, payload.position.y);
+            }
+          });
+        } catch {
+          // Si el permiso de drag-drop nativo no está disponible, mantenemos appWindow intacto.
+        }
       }
-      if (data.project.layers[0]?.clips?.[0]) {
-        selectCell(0, 0);
+      await refreshMonitors();
+      try {
+        const data = await invoke<BootstrapDto>('bootstrap');
+        boot = data;
+        project = data.project;
+        settings = data.settings;
+        outputWidthPx = data.settings.work_size?.[0] || 1280;
+        outputHeightPx = data.settings.work_size?.[1] || 720;
+        if (!project.outputs || project.outputs.length === 0) {
+          project.outputs = [
+            makeOutput(1, data.settings.work_size?.[0] || 1280, data.settings.work_size?.[1] || 720),
+          ];
+          project.selected_output = 0;
+        }
+        if (data.project.layers[0]?.clips?.[0]) {
+          selectCell(0, 0);
+        }
+        await runPreload();
+        setTimeout(() => {
+          void checkForUpdates(false);
+        }, 1600);
+      } catch (err) {
+        error = String(err);
+        phase = 'ready';
+      } finally {
+        loading = false;
       }
-      await runPreload();
-      setTimeout(() => {
-        void checkForUpdates(false);
-      }, 1600);
-    } catch (err) {
-      error = String(err);
-      phase = 'ready';
-    } finally {
-      loading = false;
-    }
+    })();
+    return () => {
+      unlistenDragDrop?.();
+    };
   });
 </script>
 
-<div class="shell" use:translated>
+<div class="shell" data-theme={theme} class:resizing-h={resizingSplit === 'h'} class:resizing-v={resizingSplit === 'v'} use:translated>
   <div class="aurora aurora-1"></div>
   <div class="aurora aurora-2"></div>
 
-  <header class="titlebar" data-tauri-drag-region ondblclick={() => appWindow?.toggleMaximize()}>
+  <header class="titlebar" data-tauri-drag-region ondblclick={() => void windowToggleMaximize()}>
     <div class="traffic">
-      <button class="close" title="Cerrar" onclick={() => appWindow?.close()} aria-label="Cerrar"></button>
-      <button class="min" title="Minimizar" onclick={() => appWindow?.minimize()} aria-label="Minimizar"></button>
-      <button class="max" title="Maximizar" onclick={() => appWindow?.toggleMaximize()} aria-label="Maximizar"></button>
+      <button class="close" title="Cerrar" onclick={(e) => void windowClose(e)} aria-label="Cerrar"></button>
+      <button class="min" title="Minimizar" onclick={(e) => void windowMinimize(e)} aria-label="Minimizar"></button>
+      <button class="max" title="Maximizar" onclick={(e) => void windowToggleMaximize(e)} aria-label="Maximizar"></button>
     </div>
 
     <div class="brand" data-tauri-drag-region>
@@ -1277,6 +2060,7 @@
               <button onclick={() => { menuOpen = false; panel = 'mapping'; }}>Mapeo de salida…</button>
               <button onclick={() => { menuOpen = false; panel = 'convert'; }}>Convertir a DXV3…</button>
               <div class="menu-sep"></div>
+              <button onclick={() => { menuOpen = false; resetLayout(); }}>Restablecer diseño de paneles</button>
               <button onclick={() => { menuOpen = false; panel = 'settings'; }}>Ajustes del programa</button>
               <button onclick={() => { menuOpen = false; showModeChooser = true; }}>Cambiar de modo…</button>
             </div>
@@ -1289,6 +2073,7 @@
               {@html icons.search}
             </svg>
             <input
+              bind:this={searchInputEl}
               bind:value={query}
               placeholder="Buscar medios o escribir una carpeta…"
               onkeydown={onSearchKeydown}
@@ -1299,6 +2084,14 @@
         </div>
 
         <div class="title-actions">
+          <button
+            class="pill ghost theme-btn"
+            onclick={cycleTheme}
+            title={`Cambiar tema (actual: ${THEMES.find((t) => t.id === theme)?.name ?? theme})`}
+          >
+            <span class="theme-dot"></span>
+            Tema
+          </button>
           <div class="lang-switch" role="group" aria-label="Idioma / Language">
             <button class:active={$language === 'es'} aria-pressed={$language === 'es'} onclick={() => setLanguage('es')}>ES</button>
             <button class:active={$language === 'en'} aria-pressed={$language === 'en'} onclick={() => setLanguage('en')}>EN</button>
@@ -1381,7 +2174,10 @@
           <span>{error}</span>
         </div>
       {:else}
-        <div class="studio">
+        <div
+          class="studio"
+          style={`grid-template-columns: ${leftWidth}px 8px minmax(0, 1fr) 8px ${rightWidth}px;`}
+        >
           <!-- ================= Biblioteca ================= -->
           <aside class="studio-left panel">
             <div class="studio-panel-head">
@@ -1441,9 +2237,10 @@
                       class="lib-card"
                       class:selected={selectedItem?.path === item.path}
                       style={`animation-delay: ${Math.min(index, 16) * 18}ms`}
-                      onclick={() => activateItem(item)}
+                      onpointerdown={(e) => startLibraryPointerDrag(e, item)}
+                      onclick={() => { if (!suppressNextCardClick) activateItem(item); }}
                       ondblclick={() => { if (item.is_dir) activateItem(item); else { activateItem(item); assignSelectedToCell(); } }}
-                      title={item.name}
+                      title={item.is_dir ? item.name : `${item.name} · Arrastra a una celda o doble clic`}
                     >
                       <div class="lib-thumb">
                         {#if item.is_dir}
@@ -1466,68 +2263,81 @@
             </div>
           </aside>
 
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="splitter-v studio-split"
+            onpointerdown={startLeftResize}
+            ondblclick={() => (leftWidth = 268)}
+            title="Arrastra para redimensionar la biblioteca (doble clic reinicia)"
+          ><span></span></div>
+
           <!-- ================= Centro: transporte + monitores + matriz ================= -->
           <section class="studio-center">
             {#if project}
               <div class="panel transport-bar">
-                <button class="btn-primary play-btn" onclick={togglePlay}>
+                <button class="btn-primary play-btn" onclick={togglePlay} title="Reproducir / Pausa (Espacio)">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
                     {@html playing ? icons.pause : icons.play}
                   </svg>
-                  {playing ? 'Pausa' : 'Reproducir'}
+                  {playing ? 'Pausa' : 'Play'}
                 </button>
-                <button class="pill ghost" onclick={stopAll} title="Detener todas las capas">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8">{@html icons.stop}</svg>
-                  Parar todo
-                </button>
-                <div class="field">
+                <div class="arena-global-btns" role="group" aria-label="Controles generales de composición">
+                  <button class="global-ctrl-btn eject" onclick={stopAll} title="Quitar todo / Expulsar todas las capas (X)">X</button>
+                  <button class="global-ctrl-btn" class:blackout-on={blackout} onclick={() => (blackout = !blackout)} title="Blackout / Bypass general (tecla B)">B</button>
+                  {#if soloLayer !== null}
+                    <button class="global-ctrl-btn solo-on" onclick={() => (soloLayer = null)} title="Desactivar Solo general">S</button>
+                  {/if}
+                </div>
+                <div class="field bpm-field">
                   <span>BPM</span>
                   <input class="num-input" type="number" min="40" max="240" step="0.5" bind:value={project.bpm} />
+                  <button class="mini-pill" onclick={tapTempo} title="Tap Tempo (tecla T)">TAP</button>
+                  <button class="mini-pill" onclick={resyncBeat} title="Resincronizar compás">Sync</button>
+                  <button class="mini-pill" onclick={() => scaleBpm(0.5)} title="Mitad de BPM">/2</button>
+                  <button class="mini-pill" onclick={() => scaleBpm(2)} title="Doble de BPM">×2</button>
+                  <span class="beat-dots" aria-label="Compás">
+                    {#each [0, 1, 2, 3] as b (b)}
+                      <i class:lit={playing && !blackout && beatIndex === b} class:accent={b === 0}></i>
+                    {/each}
+                  </span>
                 </div>
                 <div class="field grow">
                   <span>Maestro</span>
                   <input type="range" min="0" max="1" step="0.01" bind:value={project.master_opacity} style="flex:1" />
                   <b>{Math.round(project.master_opacity * 100)}%</b>
                 </div>
-                <div class="field grow">
-                  <span>XF</span>
-                  <input type="range" min="0" max="1" step="0.01" bind:value={project.crossfader} style="flex:1" />
-                  <b>{project.crossfader < 0.5 ? 'A' : 'B'}</b>
+                <div class="field grow xf-field">
+                  <button class="mini-pill xf-snap" class:active={project.crossfader <= 0.05} onclick={() => (project!.crossfader = 0)} title="Ir a Bus A">A</button>
+                  <input type="range" min="0" max="1" step="0.01" bind:value={project.crossfader} style="flex:1" title="Crossfader A/B" />
+                  <button class="mini-pill xf-snap" class:active={project.crossfader >= 0.95} onclick={() => (project!.crossfader = 1)} title="Ir a Bus B">B</button>
                 </div>
-                <button class="pill" class:blackout={blackout} onclick={() => (blackout = !blackout)} title="Apagón de salida">
-                  Negro
+                <button
+                  class="pill"
+                  class:output-live={outputWindowOpen}
+                  onclick={() => { outputMenuOpen = !outputMenuOpen; if (outputMenuOpen) void refreshMonitors(); }}
+                  title="Selector de salidas de vídeo (HDMI / Pantallas / Salida Virtual / PX)"
+                >
+                  {outputWindowOpen ? 'Salida ON ▾' : 'Salida ▾'}
                 </button>
               </div>
 
-              <div class="monitors-row">
+              <div class="monitors-row" style={`height:${monitorsHeight}px;`}>
                 <div class="panel monitor-panel">
                   <div class="monitor">
-                    {#if blackout}
-                      <div class="monitor-placeholder"><span>NEGRO</span></div>
-                    {:else if liveSrc && liveTop?.live}
-                      {#if liveTop.live.clip.kind === 'video'}
-                        {#key liveSrc}
-                          <video src={liveSrc} autoplay muted loop playsinline></video>
-                        {/key}
-                      {:else}
-                        <img src={liveSrc} alt={liveTop.live.clip.name} />
-                      {/if}
-                    {:else if liveTop?.live}
-                      <div class="monitor-live">
-                        <span class="live-clip-name">{liveTop.live.clip.name}</span>
-                        <small>{kindLabel(liveTop.live.clip.kind)} · Capa {liveTop.index + 1}</small>
-                      </div>
-                    {:else}
-                      <div class="monitor-placeholder">
-                        <span>EN VIVO</span>
-                        <small>Nada lanzado todavía</small>
-                      </div>
-                    {/if}
+                    <LiveComposite
+                      layers={compositeLayers}
+                      masterOpacity={project.master_opacity}
+                      crossfader={project.crossfader}
+                      {soloLayer}
+                      playing={playing && appMode === 'studio'}
+                      {blackout}
+                      bpm={project.bpm}
+                    />
                     <span class="monitor-label">
-                      EN VIVO{activeColumn != null ? ` · COL ${activeColumn + 1}` : ''}
+                      EN VIVO{activeColumn != null ? ` · COL ${activeColumn + 1}` : ''}{soloLayer !== null ? ` · SOLO C${soloLayer + 1}` : ''}
                     </span>
                     {#if liveCount > 0}
-                      <span class="live-pill"><span class="dot"></span>{liveCount} clip(s)</span>
+                      <span class="live-pill"><span class="dot"></span>{liveCount} capa(s)</span>
                     {/if}
                   </div>
                   <div class="monitor-caption">
@@ -1536,11 +2346,25 @@
                   </div>
                 </div>
 
-                <div class="panel monitor-panel preview-side">
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div
+                  class="splitter-v"
+                  onpointerdown={startVerticalResize}
+                  ondblclick={() => (previewWidth = 240)}
+                  title="Arrastra para cambiar el tamaño entre EN VIVO y PREVIEW (doble clic reinicia)"
+                ><span></span></div>
+
+                <div class="panel monitor-panel preview-side" style={`flex: 0 0 ${previewWidth}px;`}>
                   <div class="monitor">
                     {#if previewSrc && previewKind === 'video'}
                       {#key previewSrc}
-                        <video src={previewSrc} autoplay muted loop playsinline></video>
+                        <video
+                          src={previewSrc}
+                          muted
+                          loop
+                          playsinline
+                          use:previewVideoSync={appMode === 'studio' && panel === null}
+                        ></video>
                       {/key}
                     {:else if previewSrc && (previewKind === 'image' || previewKind === 'animated')}
                       <img src={previewSrc} alt={previewName} />
@@ -1559,13 +2383,23 @@
                 </div>
               </div>
 
-              <div class="panel matrix-panel">
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="splitter-h"
+                onpointerdown={startHorizontalResize}
+                ondblclick={() => (monitorsHeight = 185)}
+                title="Arrastra para cambiar el tamaño de EN VIVO / PREVIEW (doble clic reinicia)"
+              ><span></span></div>
+
+              <div class="panel matrix-panel" class:os-drop-active={osDragActive}>
                 <div class="matrix-toolbar">
                   <div class="matrix-title">
                     <strong>Lanzador de clips</strong>
-                    <small>Haz clic en una columna para lanzar; doble clic en una celda para lanzar ese clip</small>
+                    <small>Arrastra vídeos/imágenes a cualquier celda · Clic derecho: Preview · Doble clic derecho: Opciones</small>
                   </div>
                   <div class="actions-row">
+                    <button class="pill ghost" onclick={addLayer} title="Añadir nueva capa">+ Capa</button>
+                    <button class="pill ghost" onclick={stopAll} title="Quitar todos los clips activos">Quitar todo</button>
                     <button class="pill ghost" onclick={() => (panel = 'convert')}>Convertir clip</button>
                     <button class="pill" onclick={persistProject}>Guardar</button>
                   </div>
@@ -1588,30 +2422,79 @@
                     </div>
                     {#each project.layers as layer, layerIndex (layerIndex)}
                       <div class="matrix-row">
-                        <div class="layer-head">
+                        <div
+                          class="layer-head"
+                          oncontextmenu={(e) => handleRightClickTarget(e, layerIndex, null)}
+                          role="group"
+                          aria-label={layer.name}
+                        >
                           <div class="layer-head-top">
-                            <span>{layer.name}</span>
-                            <button
-                              class="eye"
-                              class:off={!layer.visible}
-                              onclick={() => (layer.visible = !layer.visible)}
-                              title="Mostrar u ocultar capa"
+                            <span class="layer-title" title={`${layer.name} · Doble clic derecho: opciones`}>{layer.name}</span>
+                            <div class="layer-ctrl-btns">
+                              <button
+                                class="layer-mini-btn eject"
+                                onclick={() => clearLayer(layerIndex)}
+                                disabled={!liveClips[layerIndex]}
+                                title="Expulsar clip de esta capa (X)"
+                              >X</button>
+                              <button
+                                class="layer-mini-btn"
+                                class:off={!layer.visible}
+                                onclick={() => (layer.visible = !layer.visible)}
+                                title="Bypass / Blackout de esta capa (B)"
+                              >B</button>
+                              <button
+                                class="layer-mini-btn solo"
+                                class:on={soloLayer === layerIndex}
+                                onclick={() => toggleSolo(layerIndex)}
+                                title="Solo esta capa (S)"
+                              >S</button>
+                              <button
+                                class="layer-mini-btn xf"
+                                class:xf-a={layer.crossfade === 'A'}
+                                class:xf-b={layer.crossfade === 'B'}
+                                onclick={() => cycleCrossfade(layerIndex)}
+                                title="Bus Crossfader (A / Off / B)"
+                              >{layer.crossfade === 'Off' ? '—' : layer.crossfade}</button>
+                              <button
+                                class="layer-mini-btn fx-btn"
+                                class:fx-on={hasActiveFx(layerIndex)}
+                                onclick={() => {
+                                  activeCell = { layer: layerIndex, column: activeCell?.column ?? 0 };
+                                  inspectorTab = 'fx';
+                                }}
+                                title="Abrir sector de efectos de esta capa"
+                              >FX</button>
+                            </div>
+                          </div>
+                          <div class="layer-head-mid">
+                            <select
+                              class="blend-select"
+                              bind:value={layer.blend}
+                              title="Modo de mezcla de la capa"
                             >
-                              {layer.visible ? '●' : '○'}
-                            </button>
+                              {#each blendModes as mode (mode.id)}
+                                <option value={mode.id}>{mode.label}</option>
+                              {/each}
+                            </select>
+                            <span class="layer-pct">{Math.round(layer.opacity * 100)}%</span>
                           </div>
                           <input type="range" min="0" max="1" step="0.01" bind:value={layer.opacity} title={`Opacidad ${Math.round(layer.opacity * 100)}%`} />
                         </div>
                         {#each layer.clips as clip, columnIndex (columnIndex)}
                           <button
                             class="cell"
+                            data-layer={layerIndex}
+                            data-col={columnIndex}
                             class:empty={!clip}
                             class:filled={!!clip}
                             class:selected={activeCell?.layer === layerIndex && activeCell?.column === columnIndex}
                             class:playing={liveClips[layerIndex]?.column === columnIndex && !!clip}
+                            class:drop-over={dropTargetCell?.layer === layerIndex && dropTargetCell?.column === columnIndex}
                             onclick={() => selectCell(layerIndex, columnIndex)}
                             ondblclick={() => triggerCell(layerIndex, columnIndex)}
-                            title={clip ? clip.name : 'Celda vacía'}
+                            oncontextmenu={(e) => handleRightClickTarget(e, layerIndex, columnIndex)}
+                            title={clip ? `${clip.name} · Doble clic: lanzar · Clic derecho: preview · Doble clic derecho: menú` : 'Celda vacía · Arrastra un medio aquí'}
                           >
                             {#if clip}
                               {#if clip.path && thumbs[clip.path]}
@@ -1632,7 +2515,15 @@
             {/if}
           </section>
 
-          <!-- ================= Derecha: ahora sonando + selección ================= -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="splitter-v studio-split"
+            onpointerdown={startRightResize}
+            ondblclick={() => (rightWidth = 292)}
+            title="Arrastra para redimensionar el inspector y efectos (doble clic reinicia)"
+          ><span></span></div>
+
+          <!-- ================= Derecha: ahora sonando + inspector + efectos ================= -->
           <aside class="studio-right">
             <div class="panel">
               <div class="panel-title">
@@ -1664,34 +2555,260 @@
               {/if}
             </div>
 
-            <div class="panel">
+            <div class="panel inspector-panel">
               <div class="panel-title">
-                <span>Selección</span>
-                <span class="chip">{kindLabel(previewKind)}</span>
+                <span>Inspector</span>
+                <div class="inspector-tabs">
+                  <button class:active={inspectorTab === 'clip'} onclick={() => (inspectorTab = 'clip')}>Clip</button>
+                  <button class:active={inspectorTab === 'layer'} onclick={() => (inspectorTab = 'layer')}>Capa</button>
+                  <button class:active={inspectorTab === 'fx'} onclick={() => (inspectorTab = 'fx')}>Efectos</button>
+                </div>
               </div>
-              <div class="meta-list">
-                <div class="meta-row"><span>Nombre</span><b title={previewName}>{previewName}</b></div>
-                <div class="meta-row"><span>Celda activa</span><b>{activeLayerName || '—'} · Col {(activeCell?.column ?? 0) + 1}</b></div>
-                <div class="meta-row"><span>Ruta</span><b title={previewSubtitle}>{previewSubtitle || '—'}</b></div>
-              </div>
-              <div class="selection-actions">
-                {#if selectedItem && !selectedItem.is_dir}
-                  <button class="btn-primary small" onclick={assignSelectedToCell}>Asignar a celda activa</button>
-                  {#if selectedItem.kind === 'video'}
-                    <button class="pill" onclick={() => { convertPath = selectedItem?.path ?? null; convertOutput = null; panel = 'convert'; }}>
-                      Convertir a DXV3
-                    </button>
-                  {/if}
-                {:else if activeCellClip}
-                  <button class="btn-primary small" onclick={() => triggerCell(activeCell?.layer ?? 0, activeCell?.column ?? 0)}>
-                    Lanzar clip en esta capa
-                  </button>
-                {:else if selectedItem?.is_dir}
-                  <button class="pill" onclick={() => openDir(selectedItem?.path ?? null)}>Abrir carpeta seleccionada</button>
-                {:else}
-                  <p class="hint">Selecciona un medio en la biblioteca para asignarlo, o una celda de la matriz para lanzar su clip.</p>
+              {#if inspectorTab === 'clip'}
+                <div class="meta-list">
+                  <div class="meta-row"><span>Nombre</span><b title={previewName}>{previewName}</b></div>
+                  <div class="meta-row"><span>Celda activa</span><b>{activeLayerName || '—'} · Col {(activeCell?.column ?? 0) + 1}</b></div>
+                  <div class="meta-row"><span>Ruta</span><b title={previewSubtitle}>{previewSubtitle || '—'}</b></div>
+                </div>
+                {#if activeCellClip}
+                  <div class="arena-sliders">
+                    <div class="arena-slider-row">
+                      <span>Velocidad</span>
+                      <input type="range" min="0.25" max="4" step="0.05" bind:value={activeCellClip.speed} />
+                      <b>{(activeCellClip.speed ?? 1).toFixed(2)}×</b>
+                    </div>
+                    <label class="map-check compact">
+                      <input type="checkbox" bind:checked={activeCellClip.loop_play} />
+                      Repetir en bucle (Loop)
+                    </label>
+                  </div>
                 {/if}
-              </div>
+                <div class="selection-actions">
+                  {#if selectedItem && !selectedItem.is_dir}
+                    <button class="btn-primary small" onclick={assignSelectedToCell}>Asignar a celda activa</button>
+                    {#if selectedItem.kind === 'video'}
+                      <button class="pill" onclick={() => { convertPath = selectedItem?.path ?? null; convertOutput = null; panel = 'convert'; }}>
+                        Convertir a DXV3
+                      </button>
+                    {/if}
+                  {:else if activeCellClip && activeCell}
+                    <button class="btn-primary small" onclick={() => triggerCell(activeCell!.layer, activeCell!.column)}>
+                      Lanzar clip en esta capa
+                    </button>
+                    <button class="pill ghost" onclick={() => clearCell(activeCell!.layer, activeCell!.column)}>
+                      Quitar de la celda
+                    </button>
+                  {:else if selectedItem?.is_dir}
+                    <button class="pill" onclick={() => openDir(selectedItem?.path ?? null)}>Abrir carpeta seleccionada</button>
+                  {:else}
+                    <p class="hint">Selecciona o arrastra un medio a una celda de la matriz.</p>
+                  {/if}
+                </div>
+              {:else if inspectorTab === 'layer' && activeLayer && activeCell}
+                {@const li = activeCell.layer}
+                {@const canvasW = Math.max(1, settings.work_size[0] || 1280)}
+                {@const canvasH = Math.max(1, settings.work_size[1] || 720)}
+                <div class="arena-sliders">
+                  <div class="arena-section-head">
+                    <span>Transformación · {activeLayer.name}</span>
+                    <button class="mini-pill" onclick={() => resetLayerTransform(li)}>Reset</button>
+                  </div>
+                  <div class="px-grid-2">
+                    <label class="px-num">
+                      <span>Pos X (px)</span>
+                      <input
+                        type="number"
+                        step="4"
+                        value={Math.round(activeLayer.transform.x * canvasW * 0.5)}
+                        oninput={(e) => {
+                          const px = Number((e.currentTarget as HTMLInputElement).value) || 0;
+                          activeLayer.transform.x = Math.min(1, Math.max(-1, px / (canvasW * 0.5)));
+                        }}
+                      />
+                    </label>
+                    <label class="px-num">
+                      <span>Pos Y (px)</span>
+                      <input
+                        type="number"
+                        step="4"
+                        value={Math.round(activeLayer.transform.y * canvasH * 0.5)}
+                        oninput={(e) => {
+                          const px = Number((e.currentTarget as HTMLInputElement).value) || 0;
+                          activeLayer.transform.y = Math.min(1, Math.max(-1, px / (canvasH * 0.5)));
+                        }}
+                      />
+                    </label>
+                    <label class="px-num">
+                      <span>Ancho (px)</span>
+                      <input
+                        type="number"
+                        min="64"
+                        max="7680"
+                        step="10"
+                        value={Math.round(activeLayer.transform.scale * canvasW)}
+                        oninput={(e) => {
+                          const px = Number((e.currentTarget as HTMLInputElement).value) || canvasW;
+                          activeLayer.transform.scale = Math.min(4, Math.max(0.1, px / canvasW));
+                        }}
+                      />
+                    </label>
+                    <label class="px-num">
+                      <span>Alto (px)</span>
+                      <input
+                        type="number"
+                        min="64"
+                        max="4320"
+                        step="10"
+                        value={Math.round(activeLayer.transform.scale * canvasH)}
+                        oninput={(e) => {
+                          const px = Number((e.currentTarget as HTMLInputElement).value) || canvasH;
+                          activeLayer.transform.scale = Math.min(4, Math.max(0.1, px / canvasH));
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Escala</span>
+                    <input type="range" min="0.1" max="3" step="0.02" bind:value={activeLayer.transform.scale} />
+                    <b>{Math.round(activeLayer.transform.scale * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Pos X</span>
+                    <input type="range" min="-1" max="1" step="0.01" bind:value={activeLayer.transform.x} />
+                    <b>{Math.round(activeLayer.transform.x * canvasW * 0.5)}px</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Pos Y</span>
+                    <input type="range" min="-1" max="1" step="0.01" bind:value={activeLayer.transform.y} />
+                    <b>{Math.round(activeLayer.transform.y * canvasH * 0.5)}px</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Rotación</span>
+                    <input type="range" min="-180" max="180" step="1" bind:value={activeLayer.transform.rotation} />
+                    <b>{Math.round(activeLayer.transform.rotation)}°</b>
+                  </div>
+                  <div class="arena-section-head">
+                    <span>Lienzo del proyecto (px)</span>
+                  </div>
+                  <div class="px-grid-2">
+                    <label class="px-num">
+                      <span>Lienzo An</span>
+                      <input type="number" min="320" max="7680" step="10" bind:value={settings.work_size[0]} />
+                    </label>
+                    <label class="px-num">
+                      <span>Lienzo Al</span>
+                      <input type="number" min="180" max="4320" step="10" bind:value={settings.work_size[1]} />
+                    </label>
+                  </div>
+                </div>
+              {:else if inspectorTab === 'fx' && activeLayer && activeCell}
+                {@const li = activeCell.layer}
+                {@const fx = getLayerFx(li)}
+                <div class="arena-sliders fx-rack-scroll">
+                  <div class="arena-section-head">
+                    <span>Efectos · {activeLayer.name}</span>
+                    <button class="mini-pill" onclick={() => resetLayerFx(li)}>Limpiar</button>
+                  </div>
+                  <div class="fx-presets-row">
+                    <button class="mini-pill" onclick={() => applyFxPreset(li, 'strobe')}>Strobo</button>
+                    <button class="mini-pill" onclick={() => applyFxPreset(li, 'glitch')}>Glitch</button>
+                    <button class="mini-pill" onclick={() => applyFxPreset(li, 'neon')}>Neón</button>
+                    <button class="mini-pill" onclick={() => applyFxPreset(li, 'bw')}>B&amp;N</button>
+                  </div>
+
+                  <div class="fx-sub-title">VJ / Ritmo y Escena</div>
+                  <div class="arena-slider-row">
+                    <span>Strobo</span>
+                    <input type="range" min="0" max="1" step="0.02" value={fx.strobe} oninput={(e) => updateLayerFx(li, { strobe: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.strobe * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Glitch RGB</span>
+                    <input type="range" min="0" max="1" step="0.02" value={fx.glitch} oninput={(e) => updateLayerFx(li, { glitch: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.glitch * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Latido BPM</span>
+                    <input type="range" min="0" max="1" step="0.02" value={fx.zoomPulse} oninput={(e) => updateLayerFx(li, { zoomPulse: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.zoomPulse * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Borde Neón</span>
+                    <input type="range" min="0" max="1" step="0.02" value={fx.border} oninput={(e) => updateLayerFx(li, { border: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <input
+                      class="fx-color-dot"
+                      type="color"
+                      value={fx.borderColor}
+                      oninput={(e) => updateLayerFx(li, { borderColor: (e.currentTarget as HTMLInputElement).value })}
+                      title="Color del borde neón"
+                    />
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Scanlines</span>
+                    <input type="range" min="0" max="1" step="0.02" value={fx.scanlines} oninput={(e) => updateLayerFx(li, { scanlines: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.scanlines * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Viñeta</span>
+                    <input type="range" min="0" max="1" step="0.02" value={fx.vignette} oninput={(e) => updateLayerFx(li, { vignette: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.vignette * 100)}%</b>
+                  </div>
+                  <div class="fx-toggle-row">
+                    <button
+                      class="mini-pill"
+                      class:active={fx.mirrorX}
+                      onclick={() => updateLayerFx(li, { mirrorX: !fx.mirrorX })}
+                    >Espejo H ⇄</button>
+                    <button
+                      class="mini-pill"
+                      class:active={fx.mirrorY}
+                      onclick={() => updateLayerFx(li, { mirrorY: !fx.mirrorY })}
+                    >Espejo V ⇅</button>
+                  </div>
+
+                  <div class="fx-sub-title">Color y Óptica</div>
+                  <div class="arena-slider-row">
+                    <span>Brillo</span>
+                    <input type="range" min="0" max="2" step="0.02" value={fx.brightness} oninput={(e) => updateLayerFx(li, { brightness: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.brightness * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Contraste</span>
+                    <input type="range" min="0" max="2.5" step="0.02" value={fx.contrast} oninput={(e) => updateLayerFx(li, { contrast: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.contrast * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Saturación</span>
+                    <input type="range" min="0" max="2.5" step="0.02" value={fx.saturation} oninput={(e) => updateLayerFx(li, { saturation: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.saturation * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Matiz</span>
+                    <input type="range" min="-180" max="180" step="1" value={fx.hue} oninput={(e) => updateLayerFx(li, { hue: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.hue)}°</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>B&amp;N</span>
+                    <input type="range" min="0" max="1" step="0.05" value={fx.grayscale} oninput={(e) => updateLayerFx(li, { grayscale: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.grayscale * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Sepia</span>
+                    <input type="range" min="0" max="1" step="0.05" value={fx.sepia} oninput={(e) => updateLayerFx(li, { sepia: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.sepia * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Desenfoque</span>
+                    <input type="range" min="0" max="16" step="0.2" value={fx.blur} oninput={(e) => updateLayerFx(li, { blur: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{fx.blur.toFixed(1)}px</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Invertir</span>
+                    <input type="range" min="0" max="1" step="0.05" value={fx.invert} oninput={(e) => updateLayerFx(li, { invert: Number((e.currentTarget as HTMLInputElement).value) })} />
+                    <b>{Math.round(fx.invert * 100)}%</b>
+                  </div>
+                </div>
+              {/if}
             </div>
 
             {#if project}
@@ -1718,6 +2835,27 @@
               </div>
               <div class="drawer-body">
                 {#if panel === 'settings'}
+                  <div class="panel inner-panel">
+                    <div class="panel-title">Apariencia y tema</div>
+                    <div class="theme-grid">
+                      {#each THEMES as item (item.id)}
+                        <button
+                          class="theme-card"
+                          class:active={theme === item.id}
+                          onclick={() => applyTheme(item.id)}
+                        >
+                          <div class="theme-swatches">
+                            {#each item.swatches as color, i (i)}
+                              <span style={`background:${color}`}></span>
+                            {/each}
+                          </div>
+                          <strong>{item.name}</strong>
+                          <small>{item.subtitle}</small>
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+
                   <div class="panel inner-panel">
                     <div class="panel-title">Rendimiento</div>
                     <div class="settings-row">
@@ -1828,18 +2966,66 @@
                           <input class="map-input wide" bind:value={activeOutput.name} />
                         </label>
                         <label class="map-field">
-                          <span>Ancho</span>
+                          <span>Destino de vídeo</span>
+                          <select
+                            class="map-select"
+                            value={activeOutput.monitor === null ? 'virtual' : String(activeOutput.monitor)}
+                            onchange={(e) => {
+                              const val = (e.currentTarget as HTMLSelectElement).value;
+                              if (val === 'virtual') {
+                                activeOutput.monitor = null;
+                                selectedOutputMonitor = null;
+                                outputFullscreen = false;
+                              } else {
+                                const idx = Number(val);
+                                activeOutput.monitor = idx;
+                                selectedOutputMonitor = idx;
+                                const mon = monitors[idx];
+                                if (mon) {
+                                  activeOutput.width = mon.width;
+                                  activeOutput.height = mon.height;
+                                  outputWidthPx = mon.width;
+                                  outputHeightPx = mon.height;
+                                }
+                                outputFullscreen = true;
+                              }
+                            }}
+                          >
+                            <option value="virtual">Salida Virtual (ventana)</option>
+                            {#each monitors as mon (mon.index)}
+                              <option value={String(mon.index)}>
+                                HDMI / Pantalla {mon.index + 1}{mon.is_primary ? ' (Principal)' : ''} · {mon.width}×{mon.height}
+                              </option>
+                            {/each}
+                          </select>
+                        </label>
+                        <label class="map-field">
+                          <span>Ancho px</span>
                           <input class="num-input" type="number" min="64" max="7680" step="1" bind:value={activeOutput.width} />
                         </label>
                         <label class="map-field">
-                          <span>Alto</span>
+                          <span>Alto px</span>
                           <input class="num-input" type="number" min="64" max="7680" step="1" bind:value={activeOutput.height} />
                         </label>
+                        <button class="pill ghost" onclick={() => void refreshMonitors()} title="Detectar pantallas HDMI / externas">
+                          Detectar HDMI
+                        </button>
+                        <button
+                          class="btn-primary small"
+                          onclick={() => {
+                            selectedOutputMonitor = activeOutput.monitor;
+                            outputWidthPx = activeOutput.width;
+                            outputHeightPx = activeOutput.height;
+                            outputFullscreen = activeOutput.monitor !== null;
+                            void toggleLiveOutput(true);
+                          }}
+                        >
+                          {outputWindowOpen ? 'Reconectar salida' : 'Abrir salida en vivo'}
+                        </button>
                         <label class="map-check">
                           <input type="checkbox" bind:checked={activeOutput.test_pattern} />
                           Carta de ajuste completa
                         </label>
-                        <span class="hint tight">La carta muestra hora, pantalla y tamaño del corte seleccionado; se actualiza al mover o redimensionar.</span>
                       </div>
                     </div>
 
@@ -2191,6 +3377,120 @@
           <button class="pill ghost" onclick={() => dismissUpdate(true)}>No avisar de esta versión</button>
         </div>
         <p class="hint">Se abrirá la página de descarga de GitHub en tu navegador.</p>
+      </div>
+    </div>
+  {/if}
+
+  {#if pointerDrag}
+    <div
+      class="drag-ghost"
+      style={`left:${pointerDrag.x + 14}px;top:${pointerDrag.y + 12}px;`}
+    >
+      <span class="dot"></span>
+      <b>{pointerDrag.item.name}</b>
+      <small>{dropTargetCell ? `Capa ${dropTargetCell.layer + 1} · Col ${dropTargetCell.column + 1}` : 'Suelta en una celda'}</small>
+    </div>
+  {/if}
+
+  {#if outputMenuOpen}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="modal-backdrop" onclick={(e) => { if (e.target === e.currentTarget) outputMenuOpen = false; }}>
+      <div class="modal-card output-modal">
+        <div class="output-pop-head" style="width:100%">
+          <div>
+            <h2 style="margin:0;font-size:17px;">Salidas de vídeo</h2>
+            <p style="margin:3px 0 0;font-size:12px;color:var(--text-dim);">Elige una pantalla HDMI / externa o abre una Salida Virtual con resolución en PX.</p>
+          </div>
+          <button class="pill ghost" onclick={() => void refreshMonitors()}>Detectar HDMI</button>
+        </div>
+
+        <div class="output-dest-list" style="width:100%;max-height:220px;">
+          <button
+            class="output-dest"
+            class:active={selectedOutputMonitor === null}
+            onclick={() => { selectedOutputMonitor = null; outputFullscreen = false; }}
+          >
+            <b>Salida Virtual (ventana independiente)</b>
+            <small>Ideal si no hay pantalla externa · {outputWidthPx}×{outputHeightPx} px</small>
+          </button>
+          {#each monitors as mon (mon.index)}
+            <button
+              class="output-dest"
+              class:active={selectedOutputMonitor === mon.index}
+              onclick={() => {
+                selectedOutputMonitor = mon.index;
+                outputWidthPx = mon.width;
+                outputHeightPx = mon.height;
+                outputFullscreen = true;
+              }}
+            >
+              <b>HDMI / Pantalla {mon.index + 1}{mon.is_primary ? ' (Principal)' : ''}</b>
+              <small>{mon.name} · {mon.width}×{mon.height} px · pos ({mon.x}, {mon.y})</small>
+            </button>
+          {/each}
+        </div>
+
+        <div class="output-px-row" style="width:100%">
+          <label>
+            <span>Ancho salida (px)</span>
+            <input class="num-input" type="number" min="320" max="7680" step="10" bind:value={outputWidthPx} />
+          </label>
+          <label>
+            <span>Alto salida (px)</span>
+            <input class="num-input" type="number" min="180" max="4320" step="10" bind:value={outputHeightPx} />
+          </label>
+        </div>
+
+        <div class="fx-presets-row" style="width:100%">
+          <button class="mini-pill" onclick={() => { outputWidthPx = 1280; outputHeightPx = 720; }}>1280×720</button>
+          <button class="mini-pill" onclick={() => { outputWidthPx = 1920; outputHeightPx = 1080; }}>1920×1080</button>
+          <button class="mini-pill" onclick={() => { outputWidthPx = 3840; outputHeightPx = 2160; }}>4K</button>
+          <button class="mini-pill" onclick={() => { outputWidthPx = 1080; outputHeightPx = 1920; }}>9:16 Vertical</button>
+        </div>
+
+        <label class="map-check compact" style="align-self:flex-start">
+          <input type="checkbox" bind:checked={outputFullscreen} />
+          Abrir en pantalla completa
+        </label>
+
+        <div class="modal-actions" style="width:100%;justify-content:flex-end;">
+          <button class="pill ghost" onclick={() => (outputMenuOpen = false)}>Cancelar</button>
+          {#if outputWindowOpen}
+            <button class="pill" onclick={() => void toggleLiveOutput(false)}>Cerrar salida</button>
+          {/if}
+          <button class="btn-primary" onclick={() => void toggleLiveOutput(true)}>
+            {outputWindowOpen ? 'Reconectar salida' : 'Conectar salida'}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if contextMenu && project}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="ctx-backdrop" onclick={() => (contextMenu = null)} oncontextmenu={(e) => { e.preventDefault(); contextMenu = null; }}>
+      <div class="ctx-menu" style={`left:${contextMenu.x}px;top:${contextMenu.y}px;`} onclick={(e) => e.stopPropagation()}>
+        <div class="ctx-head">
+          {project.layers[contextMenu.layer]?.name ?? `Capa ${contextMenu.layer + 1}`}{contextMenu.column !== null ? ` · Col ${contextMenu.column + 1}` : ''}
+        </div>
+        {#if contextMenu.column !== null}
+          <button onclick={() => { selectCell(contextMenu!.layer, contextMenu!.column!); contextMenu = null; }}>Previsualizar en PREVIEW</button>
+          <button onclick={() => { triggerCell(contextMenu!.layer, contextMenu!.column!); contextMenu = null; }}>Lanzar en EN VIVO</button>
+          {#if project.layers[contextMenu.layer]?.clips?.[contextMenu.column]}
+            <button class="danger" onclick={() => { clearCell(contextMenu!.layer, contextMenu!.column!); contextMenu = null; }}>Quitar clip de la celda</button>
+          {/if}
+          <div class="menu-sep"></div>
+        {/if}
+        <button onclick={() => { activeCell = { layer: contextMenu!.layer, column: contextMenu!.column ?? 0 }; inspectorTab = 'fx'; contextMenu = null; }}>Abrir efectos de capa (FX)</button>
+        <button onclick={() => { activeCell = { layer: contextMenu!.layer, column: contextMenu!.column ?? 0 }; inspectorTab = 'layer'; contextMenu = null; }}>Transformación en PX</button>
+        <button onclick={() => { clearLayer(contextMenu!.layer); contextMenu = null; }}>Expulsar clip de capa (X)</button>
+        <button onclick={() => { const l = project?.layers[contextMenu!.layer]; if (l) l.visible = !l.visible; contextMenu = null; }}>Alternar Blackout / Bypass (B)</button>
+        <button onclick={() => { toggleSolo(contextMenu!.layer); contextMenu = null; }}>Alternar Solo de capa (S)</button>
+        <button onclick={() => { resetLayerTransform(contextMenu!.layer); resetLayerFx(contextMenu!.layer); contextMenu = null; }}>Reiniciar transformación y FX</button>
+        {#if project.layers.length > 1}
+          <div class="menu-sep"></div>
+          <button class="danger" onclick={() => { removeLayerAt(contextMenu!.layer); contextMenu = null; }}>Eliminar capa</button>
+        {/if}
       </div>
     </div>
   {/if}
