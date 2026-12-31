@@ -94,25 +94,53 @@ type FnRecvFreeVideoV2 = unsafe extern "C" fn(*mut c_void, *const NdiVideoFrameV
 
 fn candidate_dll_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    for env_var in [
-        "NDI_RUNTIME_DIR_V6",
-        "NDI_RUNTIME_DIR_V5",
-        "NDI_RUNTIME_DIR_V4",
-    ] {
-        if let Ok(dir) = std::env::var(env_var) {
-            paths.push(PathBuf::from(dir).join("Processing.NDI.Lib.x64.dll"));
+    #[cfg(windows)]
+    {
+        for env_var in [
+            "NDI_RUNTIME_DIR_V6",
+            "NDI_RUNTIME_DIR_V5",
+            "NDI_RUNTIME_DIR_V4",
+        ] {
+            if let Ok(dir) = std::env::var(env_var) {
+                paths.push(PathBuf::from(dir).join("Processing.NDI.Lib.x64.dll"));
+            }
         }
+        paths.push(PathBuf::from(
+            r"C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll",
+        ));
+        paths.push(PathBuf::from(
+            r"C:\Program Files\NDI\NDI 6 Tools\Runtime\Processing.NDI.Lib.x64.dll",
+        ));
+        paths.push(PathBuf::from(
+            r"C:\Program Files\NDI\NDI 5 Runtime\v5\Processing.NDI.Lib.x64.dll",
+        ));
+        paths.push(PathBuf::from("Processing.NDI.Lib.x64.dll"));
     }
-    paths.push(PathBuf::from(
-        r"C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll",
-    ));
-    paths.push(PathBuf::from(
-        r"C:\Program Files\NDI\NDI 6 Tools\Runtime\Processing.NDI.Lib.x64.dll",
-    ));
-    paths.push(PathBuf::from(
-        r"C:\Program Files\NDI\NDI 5 Runtime\v5\Processing.NDI.Lib.x64.dll",
-    ));
-    paths.push(PathBuf::from("Processing.NDI.Lib.x64.dll"));
+    #[cfg(target_os = "macos")]
+    {
+        paths.push(PathBuf::from(
+            "/Library/NDI SDK for Apple/lib/macOS/libndi.dylib",
+        ));
+        paths.push(PathBuf::from("/usr/local/lib/libndi.dylib"));
+        paths.push(PathBuf::from("libndi.dylib"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for env_var in ["NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5"] {
+            if let Ok(dir) = std::env::var(env_var) {
+                paths.push(PathBuf::from(dir).join("libndi.so.6"));
+                paths.push(PathBuf::from(dir).join("libndi.so.5"));
+                paths.push(PathBuf::from(dir).join("libndi.so"));
+            }
+        }
+        paths.push(PathBuf::from("/usr/local/lib/libndi.so.6"));
+        paths.push(PathBuf::from("/usr/local/lib/libndi.so.5"));
+        paths.push(PathBuf::from("/usr/local/lib/libndi.so"));
+        paths.push(PathBuf::from("/usr/lib/libndi.so"));
+        paths.push(PathBuf::from("libndi.so.6"));
+        paths.push(PathBuf::from("libndi.so.5"));
+        paths.push(PathBuf::from("libndi.so"));
+    }
     paths
 }
 

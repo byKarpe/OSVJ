@@ -3,6 +3,16 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta de release donde subir los instaladores (ej. v1.0.0-beta.1)"
+        required: true
+        default: "v1.0.0-beta.1"
+      include_windows:
+        description: "Compilar también Windows (desmarca si ya subiste el ZIP de Windows)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -13,8 +23,118 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  linux:
+    name: Linux (Ubuntu .deb · Fedora .rpm · AppImage)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Instalar dependencias del sistema (WebKitGTK, GTK, RPM, ALSA)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm \
+            libssl-dev \
+            libasound2-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            cmake
+
+      - name: Toolchain Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Compilar paquetes Linux (.deb Ubuntu, .rpm Fedora, .AppImage)
+        working-directory: desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          npm ci
+          npx tauri build --bundles deb,rpm,appimage --config '{"bundle":{"active":true}}'
+
+      - name: Recolectar artefactos Linux
+        id: pack
+        run: |
+          mkdir -p dist-linux
+          find desktop/src-tauri/target/release/bundle -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" \) -exec cp {} dist-linux/ \;
+          ls -lh dist-linux/
+
+      - name: Subir paquetes Linux al Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: dist-linux/*
+          prerelease: ${{ contains(inputs.tag || github.ref_name, 'beta') }}
+
+  macos:
+    name: macOS (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: aarch64
+            label: Apple Silicon (M1–M4)
+          - runner: macos-13
+            arch: x86_64
+            label: Intel x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Compilar macOS (.dmg)
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build --bundles dmg --config '{"bundle":{"active":true}}'
+
+      - name: Recolectar instalador macOS
+        run: |
+          mkdir -p dist-macos
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          DMG=$(find desktop/src-tauri/target/release/bundle/dmg -name "*.dmg" | head -n 1)
+          cp "$DMG" "dist-macos/OSVJ-${VER}-macos-${{ matrix.arch }}.dmg"
+          ls -lh dist-macos/
+
+      - name: Subir instalador macOS al Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: dist-macos/*.dmg
+          prerelease: ${{ contains(inputs.tag || github.ref_name, 'beta') }}
+
   windows:
-    name: build, attest y publicar release
+    name: Windows x64 Portable
+    if: github.event_name == 'push' || inputs.include_windows == true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -39,35 +159,23 @@ jobs:
           npm ci
           npx tauri build --no-bundle -- --locked
 
-      - name: Compilar OSVJ Clásico
-        run: cargo build --release --locked -p osvj-app-shell
-
       - name: Empaquetar ZIP portable
         id: package
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ inputs.tag || github.ref_name }}"
           $version = $tag.TrimStart('v')
           $folder = "OSVJ-$version-win64"
           $zip = "OSVJ-$version-win64.zip"
           New-Item -ItemType Directory -Force $folder | Out-Null
           Copy-Item "desktop\src-tauri\target\release\osvj-desktop.exe" "$folder\OSVJ.exe"
-          Copy-Item "target\release\OSVJ.exe" "$folder\OSVJ-Clasico.exe"
-          Copy-Item "packaging\LEEME.txt" "$folder\LEEME.txt" -Force
-          Copy-Item "packaging\AVISO-ffmpeg.txt" "$folder\AVISO-ffmpeg.txt" -Force
           Copy-Item "LICENSE" "$folder\LICENSE"
           Compress-Archive -Path "$folder\*" -DestinationPath $zip -Force
           "zip=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
-        with:
-          subject-path: ${{ steps.package.outputs.zip }}
-
-      - name: Publicar release
+      - name: Publicar ZIP Windows al Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: ${{ steps.package.outputs.zip }}
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+          prerelease: ${{ contains(inputs.tag || github.ref_name, 'beta') }}
