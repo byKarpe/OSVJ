@@ -3,12 +3,16 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import type { CompositeLayer } from './LiveComposite.svelte';
-  import MappedOutputCanvas, { type MappedOutputState } from './MappedOutputCanvas.svelte';
+  import type { CompositeLayer, MasterCompositionFx } from './LiveComposite.svelte';
+  import MappedOutputCanvas, {
+    type LayerGroupState,
+    type MappedOutputState,
+  } from './MappedOutputCanvas.svelte';
 
   interface OutputPayload {
     type?: 'state';
     layers: CompositeLayer[];
+    layerGroups?: LayerGroupState[];
     masterOpacity: number;
     crossfader: number;
     soloLayer: number | null;
@@ -16,9 +20,12 @@
     blackout: boolean;
     bpm?: number;
     outputConfig?: MappedOutputState | null;
+    masterFx?: MasterCompositionFx;
+    fftLevel?: number;
   }
 
   let layers = $state<CompositeLayer[]>([]);
+  let layerGroups = $state<LayerGroupState[]>([]);
   let masterOpacity = $state(1);
   let crossfader = $state(0.5);
   let soloLayer = $state<number | null>(null);
@@ -26,6 +33,8 @@
   let blackout = $state(false);
   let bpm = $state(120);
   let outputConfig = $state<MappedOutputState | null>(null);
+  let masterFx = $state<MasterCompositionFx | undefined>(undefined);
+  let fftLevel = $state(0);
   let fullscreen = $state(false);
   let showHint = $state(true);
 
@@ -38,7 +47,10 @@
     playing = Boolean(data.playing);
     blackout = Boolean(data.blackout);
     if (typeof data.bpm === 'number') bpm = data.bpm;
+    if (Array.isArray(data.layerGroups)) layerGroups = data.layerGroups;
     if (data.outputConfig !== undefined) outputConfig = data.outputConfig;
+    if (data.masterFx !== undefined) masterFx = data.masterFx;
+    if (typeof data.fftLevel === 'number') fftLevel = data.fftLevel;
   }
 
   async function toggleFullscreen() {
@@ -113,6 +125,7 @@
 <div class="output-window-root" ondblclick={() => void toggleFullscreen()}>
   <MappedOutputCanvas
     {layers}
+    {layerGroups}
     {outputConfig}
     {masterOpacity}
     {crossfader}
@@ -120,6 +133,8 @@
     {playing}
     {blackout}
     {bpm}
+    {masterFx}
+    {fftLevel}
     isOutputWindow={true}
   />
 

@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>OSVJ Cam · Cámara Móvil</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      background: #090612; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .app { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; }
+    video {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; background: #000;
+    }
+    .topbar, .bottombar {
+      position: relative; z-index: 5;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 12px 14px;
+      background: linear-gradient(180deg, rgba(9,6,18,0.85), rgba(9,6,18,0));
+    }
+    .bottombar {
+      margin-top: auto; flex-wrap: wrap;
+      background: linear-gradient(0deg, rgba(9,6,18,0.92), rgba(9,6,18,0));
+      padding-bottom: max(16px, env(safe-area-inset-bottom));
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px;
+      background: rgba(15, 12, 28, 0.78);
+      border: 1px solid rgba(167,139,250,0.35);
+      font-size: 12px; font-weight: 600;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; }
+    .dot.live { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+    .dot.ok { background: #22c55e; box-shadow: 0 0 10px #22c55e; }
+    button, select {
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(20, 14, 42, 0.85);
+      color: #fff; border-radius: 10px;
+      padding: 10px 12px; font-size: 13px; font-weight: 600;
+    }
+    .btn-live {
+      flex: 1; min-width: 150px;
+      background: linear-gradient(135deg, #8b5cf6, #ec4899);
+      border: none; font-size: 15px;
+    }
+    .btn-live.on { background: linear-gradient(135deg, #ef4444, #b91c1c); }
+    .msg {
+      position: relative; z-index: 6; margin: 0 14px;
+      padding: 8px 12px; border-radius: 10px;
+      background: rgba(15, 12, 28, 0.82);
+      border: 1px solid rgba(255,255,255,0.14);
+      font-size: 12px; text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <video id="preview" autoplay playsinline muted></video>
+    <div class="topbar">
+      <div class="badge"><span id="dot" class="dot"></span><span id="status">Listo</span></div>
+      <div class="badge" id="labelBadge">OSVJ Cam</div>
+    </div>
+    <div class="msg" id="msg" style="display:none;"></div>
+    <div class="bottombar">
+      <select id="facing" title="Cámara">
+        <option value="environment">Trasera</option>
+        <option value="user">Frontal</option>
+      </select>
+      <select id="res" title="Resolución">
+        <option value="1280x720">720p</option>
+        <option value="1920x1080" selected>1080p</option>
+      </select>
+      <select id="fps" title="FPS">
+        <option value="30" selected>30 fps</option>
+        <option value="60">60 fps</option>
+      </select>
+      <button id="torchBtn" type="button">Luz</button>
+      <button id="startBtn" class="btn-live" type="button">Transmitir a OSVJ</button>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const token = params.get('token') || '';
+    const phoneId = 'mob-' + Math.random().toString(36).slice(2, 8);
+    const phoneName = /iPhone|iPad/i.test(navigator.userAgent)
+      ? 'iPhone Cam'
+      : /Android/i.test(navigator.userAgent)
+        ? 'Android Cam'
+        : 'Móvil Cam';
+
+    const preview = document.getElementById('preview');
+    const dot = document.getElementById('dot');
+    const statusEl = document.getElementById('status');
+    const msgEl = document.getElementById('msg');
+    const startBtn = document.getElementById('startBtn');
+    const facingSel = document.getElementById('facing');
+    const resSel = document.getElementById('res');
+    const fpsSel = document.getElementById('fps');
+    const torchBtn = document.getElementById('torchBtn');
+    document.getElementById('labelBadge').textContent = phoneName;
+
+    let stream = null;
+    let ws = null;
+    let pc = null;
+    let streaming = false;
+    let torchOn = false;
+    let wakeLock = null;
+    let fallbackTimer = null;
+    let frameTimer = null;
+    let webrtcConnected = false;
+    const snapCanvas = document.createElement('canvas');
+    const snapCtx = snapCanvas.getContext('2d');
+
+    function showMsg(text) {
+      msgEl.textContent = text;
+      msgEl.style.display = text ? 'block' : 'none';
+    }
+    function setStatus(text, state) {
+      statusEl.textContent = text;
+      dot.className = 'dot' + (state ? ' ' + state : '');
+    }
+
+    async function openCamera() {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      const [w, h] = resSel.value.split('x').map(Number);
+      const fps = Number(fpsSel.value) || 30;
+      const facingMode = facingSel.value;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: w },
+            height: { ideal: h },
+            frameRate: { ideal: fps }
+          },
+          audio: false
+        });
+        preview.srcObject = stream;
+        await preview.play().catch(() => {});
+        showMsg('');
+      } catch (err) {
+        showMsg('No se pudo abrir la cámara: ' + err.message + '. En iPhone asegúrate de abrir por HTTPS y aceptar el certificado.');
+        throw err;
+      }
+    }
+
+    function stopWsFrameLoop() {
+      if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
+      if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+    }
+
+    function startWsFrameFallback() {
+      if (!streaming || webrtcConnected || frameTimer) return;
+      setStatus('EN VIVO (Wi-Fi Directo)', 'live');
+      showMsg('WebRTC bloqueado por firewall/mDNS: transmitiendo directo por WebSocket.');
+      frameTimer = setInterval(() => {
+        if (!streaming || webrtcConnected || !ws || ws.readyState !== 1) return;
+        if (ws.bufferedAmount > 400000) return;
+        const vw = preview.videoWidth || 640;
+        const vh = preview.videoHeight || 360;
+        const targetW = Math.min(960, vw);
+        const targetH = Math.max(180, Math.round((targetW * vh) / Math.max(1, vw)));
+        if (snapCanvas.width !== targetW || snapCanvas.height !== targetH) {
+          snapCanvas.width = targetW;
+          snapCanvas.height = targetH;
+        }
+        snapCtx.drawImage(preview, 0, 0, targetW, targetH);
+        const dataUrl = snapCanvas.toDataURL('image/jpeg', 0.72);
+        ws.send(JSON.stringify({ type: 'frame', from: phoneId, name: phoneName, data: dataUrl }));
+      }, 45);
+    }
+
+    async function sendWebRtcOffer() {
+      if (!ws || ws.readyState !== 1 || !stream) return;
+      if (pc) { try { pc.close(); } catch {} pc = null; }
+      webrtcConnected = false;
+      pc = new RTCPeerConnection({ iceServers: [] });
+      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'ice', from: phoneId, name: phoneName, candidate: ev.candidate }));
+        }
+      };
+      pc.onconnectionstatechange = () => {
+        if (!pc) return;
+        if (pc.connectionState === 'connected') {
+          webrtcConnected = true;
+          stopWsFrameLoop();
+          setStatus('EN VIVO (WebRTC)', 'live');
+          showMsg('');
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          webrtcConnected = false;
+          startWsFrameFallback();
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      ws.send(JSON.stringify({ type: 'offer', from: phoneId, name: phoneName, sdp: offer.sdp }));
+
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      fallbackTimer = setTimeout(() => {
+        if (streaming && !webrtcConnected) startWsFrameFallback();
+      }, 2800);
+    }
+
+    async function startStreaming() {
+      try {
+        await openCamera();
+        if (navigator.wakeLock) {
+          try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+        }
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${location.host}/ws?role=phone&id=${encodeURIComponent(phoneId)}&token=${encodeURIComponent(token)}`);
+        setStatus('Conectando…', '');
+
+        ws.onopen = async () => {
+          setStatus('Conectado · Iniciando vídeo…', 'ok');
+          ws.send(JSON.stringify({ type: 'phone-hello', from: phoneId, name: phoneName }));
+          await sendWebRtcOffer();
+        };
+
+        ws.onmessage = async (ev) => {
+          try {
+            const data = JSON.parse(ev.data);
+            if (data.type === 'host-ready') {
+              ws.send(JSON.stringify({ type: 'phone-hello', from: phoneId, name: phoneName }));
+              if (!webrtcConnected) await sendWebRtcOffer();
+              return;
+            }
+            if (data.to && data.to !== phoneId) return;
+            if (data.type === 'answer' && pc) {
+              await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
+            } else if (data.type === 'ice' && data.candidate && pc) {
+              await pc.addIceCandidate(data.candidate);
+            }
+          } catch {}
+        };
+
+        ws.onerror = () => {
+          showMsg('Error de conexión WebSocket con OSVJ. Verifica que el PC y el teléfono estén en el mismo Wi-Fi y permite el puerto en el firewall.');
+        };
+
+        ws.onclose = () => {
+          if (streaming) stopStreaming();
+        };
+
+        streaming = true;
+        startBtn.textContent = 'Detener transmisión';
+        startBtn.classList.add('on');
+      } catch (err) {
+        setStatus('Error', '');
+      }
+    }
+
+    function stopStreaming() {
+      streaming = false;
+      webrtcConnected = false;
+      stopWsFrameLoop();
+      startBtn.textContent = 'Transmitir a OSVJ';
+      startBtn.classList.remove('on');
+      setStatus('Detenido', '');
+      if (ws && ws.readyState === 1) {
+        try { ws.send(JSON.stringify({ type: 'bye', from: phoneId })); } catch {}
+      }
+      if (ws) { ws.close(); ws = null; }
+      if (pc) { pc.close(); pc = null; }
+      if (wakeLock) { try { wakeLock.release(); } catch {} wakeLock = null; }
+    }
+
+    startBtn.addEventListener('click', () => {
+      if (streaming) stopStreaming();
+      else startStreaming();
+    });
+
+    facingSel.addEventListener('change', () => { if (streaming) { stopStreaming(); startStreaming(); } else openCamera().catch(() => {}); });
+    resSel.addEventListener('change', () => { if (streaming) { stopStreaming(); startStreaming(); } else openCamera().catch(() => {}); });
+    fpsSel.addEventListener('change', () => { if (streaming) { stopStreaming(); startStreaming(); } else openCamera().catch(() => {}); });
+
+    torchBtn.addEventListener('click', async () => {
+      if (!stream) return;
+      const track = stream.getVideoTracks()[0];
+      if (!track || !track.applyConstraints) return;
+      torchOn = !torchOn;
+      try {
+        await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+        torchBtn.textContent = torchOn ? 'Luz ON' : 'Luz';
+      } catch {
+        torchOn = false;
+        showMsg('La linterna no es compatible en este navegador');
+      }
+    });
+  </script>
+</body>
+</html>

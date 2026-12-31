@@ -21,11 +21,28 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod gpu_encode;
 pub mod mov;
 pub mod packet;
 
+pub use gpu_encode::GpuDxtEncoder;
 pub use mov::{MovVideo, Sample};
 pub use packet::{CompressedFrame, DxtFormat, decode_packet};
+
+/// Progreso en tiempo real de una conversión DXV3.
+#[derive(Debug, Clone)]
+pub struct ConvertProgress {
+    /// Fotogramas codificados hasta el momento.
+    pub frames: u64,
+    /// Total estimado de fotogramas del vídeo (0 si no se pudo medir la duración).
+    pub total_frames: u64,
+    /// Porcentaje estimado (0.0 ..= 100.0).
+    pub percent: f32,
+    /// Velocidad de conversión en fotogramas por segundo.
+    pub fps_speed: f32,
+    /// Motor activo (`"GPU · ..."` o `"CPU"`).
+    pub backend: String,
+}
 
 /// Resultado de una conversión.
 #[derive(Debug, Clone)]
@@ -559,7 +576,7 @@ pub fn has_alpha(rgba: &[u8]) -> bool {
     rgba.chunks_exact(4).any(|p| p[3] < 250)
 }
 
-fn probe_info(ffmpeg: &Path, input: &Path) -> Result<(u32, u32, Option<f32>), String> {
+fn probe_info(ffmpeg: &Path, input: &Path) -> Result<(u32, u32, Option<f32>, Option<f32>), String> {
     let output = background_command(ffmpeg)
         .arg("-hide_banner")
         .arg("-nostdin")
@@ -571,6 +588,17 @@ fn probe_info(ffmpeg: &Path, input: &Path) -> Result<(u32, u32, Option<f32>), St
         .output()
         .map_err(|e| format!("no se pudo ejecutar ffmpeg: {e}"))?;
     let text = String::from_utf8_lossy(&output.stderr);
+    let mut duration_secs: Option<f32> = None;
+    for line in text.lines() {
+        if duration_secs.is_none()
+            && let Some(pos) = line.find("Duration:")
+        {
+            let rest = line[pos + "Duration:".len()..].trim();
+            if let Some(hms) = rest.split(',').next() {
+                duration_secs = parse_duration_hms(hms.trim());
+            }
+        }
+    }
     for line in text.lines() {
         if !line.contains("Video:") {
             continue;
@@ -584,11 +612,20 @@ fn probe_info(ffmpeg: &Path, input: &Path) -> Result<(u32, u32, Option<f32>), St
                 continue;
             };
             if w >= 16 && h >= 16 && w <= 16_384 && h <= 16_384 {
-                return Ok((w, h, fps));
+                return Ok((w, h, fps, duration_secs));
             }
         }
     }
     Err("no se pudo leer el tamaño del vídeo con ffmpeg".to_owned())
+}
+
+fn parse_duration_hms(hms: &str) -> Option<f32> {
+    let mut parts = hms.split(':');
+    let h: f32 = parts.next()?.trim().parse().ok()?;
+    let m: f32 = parts.next()?.trim().parse().ok()?;
+    let s: f32 = parts.next()?.trim().parse().ok()?;
+    let total = h * 3600.0 + m * 60.0 + s;
+    (total > 0.01 && total.is_finite()).then_some(total)
 }
 
 /// Lee la tasa de fotogramas de una línea de `ffmpeg -i` (`30 fps`, `29.97 fps`).
@@ -678,16 +715,34 @@ pub fn convert_resized(
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64),
 ) -> Result<Summary, String> {
+    convert_resized_with_progress(ffmpeg, input, output, fps, dxt5, target, cancel, |p| {
+        progress(p.frames);
+    })
+}
+
+/// Convierte un vídeo a DXV3 usando Compute Shader GPU (`wgpu`) cuando hay GPU disponible,
+/// decodificación por hardware (`-hwaccel auto`) y pipeline paralelo lector/codificador,
+/// reportando progreso exacto (`%`, velocidad `fps`, y motor GPU/CPU).
+#[allow(clippy::too_many_arguments)]
+pub fn convert_resized_with_progress(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    fps: f32,
+    dxt5: bool,
+    target: Option<(u32, u32)>,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(ConvertProgress),
+) -> Result<Summary, String> {
     if !input.is_file() {
         return Err(format!("no existe el archivo: {}", input.display()));
     }
-    let (source_w, source_h, source_fps) = probe_info(ffmpeg, input)?;
+    let (source_w, source_h, source_fps, duration_secs) = probe_info(ffmpeg, input)?;
     let (width, height) = fit_size(source_w, source_h, target);
-    // No se duplican fotogramas: si el original va a 30 fps pedir 60 solo
-    // engordaría el archivo sin ganar fluidez.
     let fps = source_fps
         .map_or(fps, |source| fps.min(source))
         .clamp(1.0, 240.0);
+    let total_frames = duration_secs.map_or(0, |d| (d * fps).round().max(1.0) as u64);
     let fps_text = format!("{fps:.3}");
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
@@ -696,20 +751,26 @@ pub fn convert_resized(
     }
     let mut writer = MovWriter::create(output, width, height, fps)?;
 
+    let mut gpu_encoder = GpuDxtEncoder::try_new();
+    let backend_label = match &gpu_encoder {
+        Some(gpu) => format!("GPU · {}", gpu.adapter_name()),
+        None => "CPU paralelo".to_owned(),
+    };
+    log::info!("DXV3 convert: {width}×{height} @ {fps:.2} fps · motor: {backend_label}");
+
     let filter = if width == source_w && height == source_h {
         format!("fps={fps_text}")
     } else {
-        format!("fps={fps_text},scale={width}:{height}:flags=bicubic")
+        format!("fps={fps_text},scale={width}:{height}:flags=bilinear")
     };
-    // La conversión corre mientras el usuario no está en directo. Aun así,
-    // dejar que ffmpeg use todos los núcleos dispara el ventilador y hace que
-    // el equipo parezca saturado: se limita a la mitad de los hilos.
     let threads = background_threads();
     let mut child = background_command(ffmpeg)
         .arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
         .arg("-nostdin")
+        .arg("-hwaccel")
+        .arg("auto")
         .arg("-threads")
         .arg(threads.to_string())
         .arg("-filter_threads")
@@ -732,41 +793,103 @@ pub fn convert_resized(
         .spawn()
         .map_err(|e| format!("no se pudo iniciar ffmpeg: {e}"))?;
 
-    let mut stdout = child
+    let stdout = child
         .stdout
         .take()
         .ok_or_else(|| "ffmpeg no devolvió salida".to_owned())?;
     let frame_len = (width * height * 4) as usize;
-    let mut buffer = vec![0u8; frame_len];
+
+    // Pipeline paralelo: un hilo lee fotogramas RGBA de FFmpeg (con buffer de 4 MB y reciclaje)
+    // mientras este hilo comprime en GPU y escribe en disco.
+    let (frame_tx, frame_rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>, String>>(4);
+    let (recycle_tx, recycle_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    for _ in 0..4 {
+        let _ = recycle_tx.try_send(vec![0u8; frame_len]);
+    }
+    let reader_handle = std::thread::Builder::new()
+        .name("osvj-dxv-reader".to_owned())
+        .spawn(move || {
+            let mut reader = std::io::BufReader::with_capacity(4 * 1024 * 1024, stdout);
+            loop {
+                let mut buf = recycle_rx
+                    .try_recv()
+                    .unwrap_or_else(|_| vec![0u8; frame_len]);
+                if buf.len() != frame_len {
+                    buf.resize(frame_len, 0);
+                }
+                match reader.read_exact(&mut buf) {
+                    Ok(()) => {
+                        if frame_tx.send(Ok(buf)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => {
+                        let _ = frame_tx.send(Err(format!("error leyendo de ffmpeg: {e}")));
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|e| format!("no se pudo crear hilo lector DXV3: {e}"))?;
+
+    let started = std::time::Instant::now();
     let mut frames = 0u64;
     let mut alpha_seen = false;
 
-    loop {
+    for incoming in frame_rx {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
+            let _ = reader_handle.join();
             let _ = std::fs::remove_file(output);
             return Err("conversión cancelada".to_owned());
         }
-        match stdout.read_exact(&mut buffer) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => {
+        let buffer = match incoming {
+            Ok(b) => b,
+            Err(err) => {
                 let _ = child.kill();
-                return Err(format!("error leyendo de ffmpeg: {e}"));
+                let _ = reader_handle.join();
+                let _ = std::fs::remove_file(output);
+                return Err(err);
             }
-        }
-        if !alpha_seen && has_alpha(&buffer) {
+        };
+        if dxt5 && !alpha_seen && has_alpha(&buffer) {
             alpha_seen = true;
         }
-        let packet = encode_frame(&buffer, width, height, dxt5);
+        let packet = match &mut gpu_encoder {
+            Some(gpu) => match gpu.encode_frame(&buffer, width, height, dxt5) {
+                Ok(pkt) => pkt,
+                Err(_) => {
+                    // Fallback silencioso a CPU si la GPU falla en mitad de la conversión
+                    gpu_encoder = None;
+                    encode_frame(&buffer, width, height, dxt5)
+                }
+            },
+            None => encode_frame(&buffer, width, height, dxt5),
+        };
+        let _ = recycle_tx.try_send(buffer);
         if let Err(err) = writer.push(&packet) {
             let _ = child.kill();
+            let _ = reader_handle.join();
             let _ = std::fs::remove_file(output);
             return Err(err);
         }
         frames += 1;
-        progress(frames);
+        let elapsed = started.elapsed().as_secs_f32().max(0.001);
+        let percent = if total_frames > 0 {
+            ((frames as f32 / total_frames as f32) * 100.0).min(99.5)
+        } else {
+            0.0
+        };
+        progress(ConvertProgress {
+            frames,
+            total_frames,
+            percent,
+            fps_speed: frames as f32 / elapsed,
+            backend: backend_label.clone(),
+        });
     }
+    let _ = reader_handle.join();
 
     let status = child
         .wait()
@@ -796,7 +919,6 @@ pub fn convert_resized(
         }
     };
     if dxt5 && !alpha_seen {
-        // El archivo es válido; solo se avisa de que el alfa era opaco.
         log::info!("DXV3: DXT5 solicitado, pero el vídeo no tenía transparencia");
     }
     Ok(Summary {

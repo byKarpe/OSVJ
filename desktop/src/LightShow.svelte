@@ -1,6 +1,9 @@
 ﻿<script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import StageVisualizer3D from './StageVisualizer3D.svelte';
+  import { midiEngine, type MidiAction, type MidiEngineSnapshot } from './midi';
+  import MidiModal from './MidiModal.svelte';
 
   interface ChannelSpec {
     name: string;
@@ -116,7 +119,17 @@
 
   let { onSwitchMode }: { onSwitchMode: () => void } = $props();
 
-  type Tab = 'pads' | 'fixtures' | 'catalog' | 'creator';
+  type Tab = 'pads' | 'cues' | 'fixtures' | 'catalog' | 'creator';
+
+  interface LightCue {
+    id: string;
+    name: string;
+    master: number;
+    movement_size: number;
+    movement_speed: number;
+    effect_speed: number;
+    fixtures: { id: string; movement: string; effect: string; level: number }[];
+  }
 
   const creatorFunctions = [
     { id: 'pan', label: 'Pan' },
@@ -152,7 +165,197 @@
   let movementPads = $state<PadInfo[]>([]);
   let effectPads = $state<PadInfo[]>([]);
   let tab = $state<Tab>('pads');
+  let showStage3D = $state(true);
+  let midiModalOpen = $state(false);
+  let midiSnap = $state<MidiEngineSnapshot>(midiEngine.getSnapshot());
+  let frozen = $state(false);
+  let lsTapTimes: number[] = [];
+  let cues = $state<LightCue[]>(loadSavedCues());
+  let cueNameDraft = $state('');
+  let cuePlaying = $state(false);
+  let cueStepBeats = $state(8);
+  let activeCueIndex = $state<number | null>(null);
   let toast = $state<string | null>(null);
+
+  function loadSavedCues(): LightCue[] {
+    try {
+      const raw = localStorage.getItem('osvj.lightshow.cues');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as LightCue[];
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  function persistCues() {
+    try {
+      localStorage.setItem('osvj.lightshow.cues', JSON.stringify(cues));
+    } catch {
+      // ignore
+    }
+  }
+
+  function tapLightBpm() {
+    if (!show) return;
+    const now = performance.now();
+    if (lsTapTimes.length > 0 && now - lsTapTimes[lsTapTimes.length - 1] > 2200) {
+      lsTapTimes = [];
+    }
+    lsTapTimes.push(now);
+    if (lsTapTimes.length > 6) lsTapTimes.shift();
+    if (lsTapTimes.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < lsTapTimes.length; i += 1) sum += lsTapTimes[i] - lsTapTimes[i - 1];
+      const bpm = Math.round(60000 / (sum / (lsTapTimes.length - 1)));
+      show.bpm = Math.min(240, Math.max(40, bpm));
+      void pushControls();
+    }
+  }
+
+  function saveCurrentAsCue() {
+    if (!show) return;
+    const num = cues.length + 1;
+    const name = cueNameDraft.trim() || `Escena ${num}`;
+    const cue: LightCue = {
+      id: `cue-${Date.now().toString(36)}`,
+      name,
+      master: show.master,
+      movement_size: show.movement_size,
+      movement_speed: show.movement_speed,
+      effect_speed: show.effect_speed,
+      fixtures: show.fixtures.map((f) => ({
+        id: f.id,
+        movement: f.movement,
+        effect: f.effect,
+        level: f.level,
+      })),
+    };
+    cues = [...cues, cue];
+    cueNameDraft = '';
+    persistCues();
+    showToast(`Escena guardada: ${name}`);
+  }
+
+  async function fireCue(index: number) {
+    if (!show || !cues[index]) return;
+    if (frozen) {
+      showToast('FREEZE activo: desactívalo para enviar cambios a DMX');
+      return;
+    }
+    const cue = cues[index];
+    activeCueIndex = index;
+    const nextShow: LightShow = JSON.parse(JSON.stringify(show));
+    nextShow.master = cue.master;
+    nextShow.movement_size = cue.movement_size;
+    nextShow.movement_speed = cue.movement_speed;
+    nextShow.effect_speed = cue.effect_speed;
+    for (const saved of cue.fixtures) {
+      const target = nextShow.fixtures.find((f) => f.id === saved.id);
+      if (target) {
+        target.movement = saved.movement;
+        target.effect = saved.effect;
+        target.level = saved.level;
+      }
+    }
+    try {
+      const snapshot = await invoke<Snapshot>('lightshow_apply_config', { show: nextShow });
+      adopt(snapshot);
+    } catch (err) {
+      showToast(`Cue: ${String(err)}`);
+    }
+  }
+
+  function deleteCue(index: number) {
+    cues = cues.filter((_, i) => i !== index);
+    if (activeCueIndex === index) activeCueIndex = null;
+    else if (activeCueIndex !== null && activeCueIndex > index) activeCueIndex -= 1;
+    persistCues();
+  }
+
+  function moveCue(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= cues.length) return;
+    const next = [...cues];
+    [next[index], next[target]] = [next[target], next[index]];
+    cues = next;
+    if (activeCueIndex === index) activeCueIndex = target;
+    else if (activeCueIndex === target) activeCueIndex = index;
+    persistCues();
+  }
+
+  function moveFixture(index: number, delta: -1 | 1) {
+    if (!show) return;
+    const target = index + delta;
+    if (target < 0 || target >= show.fixtures.length) return;
+    const next = [...show.fixtures];
+    [next[index], next[target]] = [next[target], next[index]];
+    show.fixtures = next;
+    void applyConfig();
+  }
+
+  function stepCue(delta: number) {
+    if (cues.length === 0) return;
+    const next =
+      activeCueIndex === null
+        ? 0
+        : (activeCueIndex + delta + cues.length) % cues.length;
+    void fireCue(next);
+  }
+
+  async function fireQuickOverride(kind: 'home' | 'white' | 'strobe' | 'rainbow' | 'pulse' | 'release') {
+    if (!show) return;
+    if (kind === 'release') {
+      overridePad = null;
+      try {
+        const snapshot = await invoke<Snapshot>('lightshow_set_override', { pad: null });
+        adopt(snapshot);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (kind === 'home') {
+      try {
+        const snapshot = await invoke<Snapshot>('lightshow_apply_pad', {
+          kind: 'movement',
+          pad: 'center',
+        });
+        adopt(snapshot);
+        showToast('Override: Home / Centro');
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const padId =
+      kind === 'white'
+        ? 'white'
+        : kind === 'strobe'
+          ? 'strobe'
+          : kind === 'rainbow'
+            ? 'rainbow'
+            : 'pulse';
+    try {
+      const snapshot = await invoke<Snapshot>('lightshow_set_override', { pad: padId });
+      overridePad = padId;
+      adopt(snapshot);
+    } catch {
+      // ignore
+    }
+  }
+
+  $effect(() => {
+    if (!cuePlaying || cues.length === 0 || !show || frozen) return;
+    const bpm = Math.min(240, Math.max(40, Number(show.bpm) || 120));
+    const stepMs = Math.max(300, Math.round((60000 / bpm) * cueStepBeats));
+    const timer = setInterval(() => {
+      stepCue(1);
+    }, stepMs);
+    return () => clearInterval(timer);
+  });
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let overridePad = $state<string | null>(null);
   let catalogQuery = $state('');
@@ -872,9 +1075,38 @@
     }
   }
 
+  function handleLightShowMidi(action: MidiAction) {
+    if (!show) return;
+    if (action.kind === 'lightPadMovement') {
+      const pad = movementPads[action.index];
+      if (pad) void applyBasePad('movement', pad.id);
+    } else if (action.kind === 'lightPadEffect') {
+      const pad = effectPads[action.index];
+      if (pad) void applyBasePad('effect', pad.id);
+    } else if (action.kind === 'triggerColumn') {
+      if (cues[action.column]) void fireCue(action.column);
+      else if (effectPads[action.column]) void applyBasePad('effect', effectPads[action.column].id);
+    } else if (action.kind === 'master') {
+      show.master = Math.max(0, Math.min(1, action.value));
+      void pushControls();
+    } else if (action.kind === 'blackout') {
+      show.blackout = !show.blackout;
+      void pushControls();
+    } else if (action.kind === 'tapTempo') {
+      tapLightBpm();
+    }
+  }
+
   onMount(() => {
     void reload();
     void loadOflIndex(false);
+    const unsubMidiState = midiEngine.subscribeState((snap) => {
+      midiSnap = snap;
+    });
+    const unsubMidiActions = midiEngine.subscribeActions((action) => {
+      handleLightShowMidi(action);
+    });
+    void midiEngine.init();
     const timer = setInterval(async () => {
       if (!show?.output_enabled) return;
       try {
@@ -883,7 +1115,11 @@
         // el sondeo de estado no debe interrumpir la consola
       }
     }, 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      unsubMidiState();
+      unsubMidiActions();
+    };
   });
 </script>
 
@@ -895,6 +1131,12 @@
         <rect x="3" y="14" width="7" height="6" rx="2"/><rect x="14" y="14" width="7" height="6" rx="2"/>
       </svg>
       <span>Pads</span>
+    </button>
+    <button class="nav-item" class:active={tab === 'cues'} onclick={() => (tab = 'cues')} title="Cue List, Submasters y Override estilo FreeStyler X2">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+      </svg>
+      <span>Cues</span>
     </button>
     <button class="nav-item" class:active={tab === 'fixtures'} onclick={() => (tab = 'fixtures')} title="Fixtures y universos">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -945,11 +1187,36 @@
             <label class="ls-control compact">
               <span>BPM</span>
               <input class="num-input" type="number" min="40" max="240" step="1" bind:value={show.bpm} onchange={pushControls} />
+              <button class="mini-pill" onclick={tapLightBpm} title="Tap Sync BPM (estilo FreeStyler)">TAP</button>
             </label>
             <label class="ls-toggle-label">
               <input type="checkbox" bind:checked={show.output_enabled} onchange={pushControls} />
               Salida Art-Net
             </label>
+            <button
+              class="pill"
+              class:active={midiSnap.connected}
+              onclick={() => { midiModalOpen = true; void midiEngine.init(); }}
+              title="Controlador MIDI (Akai APC40 / APC Mini / LPD8 / Launchpad Genérico)"
+            >
+              MIDI{midiSnap.connected ? ' ON' : ''}
+            </button>
+            <button
+              class="pill"
+              class:active={showStage3D}
+              onclick={() => (showStage3D = !showStage3D)}
+              title="Mostrar u ocultar el visualizador 3D en vivo"
+            >
+              {showStage3D ? '3D ON' : '3D'}
+            </button>
+            <button
+              class="pill"
+              class:output-live={frozen}
+              onclick={() => { frozen = !frozen; showToast(frozen ? 'FREEZE activado (escena congelada)' : 'FREEZE desactivado'); }}
+              title="Freeze (estilo FreeStyler X2): congela los cambios de escena"
+            >
+              {frozen ? 'FREEZE ON' : 'Freeze'}
+            </button>
             <button
               class="pill"
               class:blackout={show.blackout}
@@ -961,12 +1228,22 @@
           </div>
         </div>
 
+        {#if showStage3D && (tab === 'pads' || tab === 'cues')}
+          <StageVisualizer3D
+            selectedIds={show.selected_fixture_ids}
+            {frozen}
+            blackout={show.blackout}
+            onSelectFixture={toggleFixture}
+            compact={tab === 'cues'}
+          />
+        {/if}
+
         {#if tab === 'pads'}
           <div class="panel ls-fixture-selector">
             <div class="ls-section-head">
               <div>
-                <strong>Fixtures seleccionados</strong>
-                <small>{targetIds.length} de {show.fixtures.length} fixture(s) reciben los pads</small>
+                <strong>Fixtures seleccionados y orden de secuencia</strong>
+                <small>{targetIds.length} de {show.fixtures.length} fixture(s) · Usa ◀/▶ para definir el orden en el escenario y en las secuencias</small>
               </div>
               <div class="actions-row">
                 <button class="pill ghost" class:active={show.selected_fixture_ids.length === 0} onclick={selectAllFixtures}>Todos</button>
@@ -985,17 +1262,32 @@
               </div>
             {:else}
               <div class="ls-fixture-chips">
-                {#each show.fixtures as fixture (fixture.id)}
-                  <button
-                    class="ls-fixture-chip"
-                    class:selected={isFixtureSelected(fixture.id)}
-                    onclick={() => toggleFixture(fixture.id)}
-                    title={`${fixture.name} · ${fixture.group || 'Sin grupo'} · ${fixture.movement} / ${fixture.effect}`}
-                  >
-                    <span class="dot"></span>
-                    <span>{fixture.name}</span>
-                    <small>{fixture.group || '—'}</small>
-                  </button>
+                {#each show.fixtures as fixture, fIdx (fixture.id)}
+                  <div class="ls-fixture-chip-wrap">
+                    <button
+                      class="ls-order-btn"
+                      onclick={() => moveFixture(fIdx, -1)}
+                      disabled={fIdx === 0}
+                      title="Mover antes en la secuencia"
+                    >◀</button>
+                    <button
+                      class="ls-fixture-chip"
+                      class:selected={isFixtureSelected(fixture.id)}
+                      onclick={() => toggleFixture(fixture.id)}
+                      title={`#${fIdx + 1} ${fixture.name} · ${fixture.group || 'Sin grupo'} · ${fixture.movement} / ${fixture.effect}`}
+                    >
+                      <span class="ls-order-num">#{fIdx + 1}</span>
+                      <span class="dot"></span>
+                      <span>{fixture.name}</span>
+                      <small>{fixture.group || '—'}</small>
+                    </button>
+                    <button
+                      class="ls-order-btn"
+                      onclick={() => moveFixture(fIdx, 1)}
+                      disabled={fIdx === show.fixtures.length - 1}
+                      title="Mover después en la secuencia"
+                    >▶</button>
+                  </div>
                 {/each}
               </div>
             {/if}
@@ -1094,6 +1386,105 @@
               </div>
             </div>
           </div>
+        {:else if tab === 'cues'}
+          <div class="ls-cues-grid">
+            <div class="panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Override Buttons (FreeStyler X2)</strong>
+                  <small>Intervenciones instantáneas en vivo sobre los fixtures activos</small>
+                </div>
+                {#if overridePad}
+                  <button class="pill ghost" onclick={() => void fireQuickOverride('release')}>Soltar Override</button>
+                {/if}
+              </div>
+              <div class="ls-override-row">
+                <button class="pill" onclick={() => void fireQuickOverride('home')}>Home / Centro</button>
+                <button class="pill" class:active={overridePad === 'white'} onclick={() => void fireQuickOverride('white')}>Blinder Blanco</button>
+                <button class="pill" class:active={overridePad === 'strobe'} onclick={() => void fireQuickOverride('strobe')}>Strobe Máximo</button>
+                <button class="pill" class:active={overridePad === 'rainbow'} onclick={() => void fireQuickOverride('rainbow')}>Arcoíris Total</button>
+                <button class="pill" class:active={overridePad === 'pulse'} onclick={() => void fireQuickOverride('pulse')}>Pulso Club</button>
+                <button class="pill ghost" onclick={() => void fireQuickOverride('release')}>Limpiar Override</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Cue List · Secuenciador de Escenas</strong>
+                  <small>Guarda el estado completo de tus luces y reprodúcelo al ritmo del BPM</small>
+                </div>
+                <div class="actions-row">
+                  <button class="btn-primary small" onclick={() => (cuePlaying = !cuePlaying)} disabled={cues.length === 0}>
+                    {cuePlaying ? 'Pausar Cue List' : 'Reproducir Cue List'}
+                  </button>
+                  <button class="pill ghost" onclick={() => stepCue(-1)} disabled={cues.length === 0}>◀ Ant</button>
+                  <button class="pill ghost" onclick={() => stepCue(1)} disabled={cues.length === 0}>Sig ▶</button>
+                  <select class="map-select compact" bind:value={cueStepBeats} title="Duración de cada escena en beats">
+                    <option value={4}>4 beats</option>
+                    <option value={8}>8 beats</option>
+                    <option value={16}>16 beats</option>
+                    <option value={32}>32 beats</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="actions-row" style="margin-top:8px;">
+                <input class="map-input" style="flex:1" bind:value={cueNameDraft} placeholder="Nombre de la escena (ej. Intro Azul, Drop Strobe)…" />
+                <button class="btn-primary small" onclick={saveCurrentAsCue}>+ Guardar escena actual</button>
+              </div>
+
+              <div class="ls-cue-list">
+                {#each cues as cue, idx (cue.id)}
+                  <div class="ls-cue-row" class:active={activeCueIndex === idx}>
+                    <button class="ls-cue-fire" onclick={() => void fireCue(idx)}>
+                      <b>{idx + 1}. {cue.name}</b>
+                      <small>{cue.fixtures.length} fixture(s) · Master {Math.round(cue.master * 100)}%</small>
+                    </button>
+                    <div class="ls-cue-actions">
+                      <button class="mini-btn" onclick={() => moveCue(idx, -1)} disabled={idx === 0} title="Subir en la secuencia">▲</button>
+                      <button class="mini-btn" onclick={() => moveCue(idx, 1)} disabled={idx === cues.length - 1} title="Bajar en la secuencia">▼</button>
+                      <button class="mini-btn danger" onclick={() => deleteCue(idx)} title="Eliminar escena">×</button>
+                    </div>
+                  </div>
+                {/each}
+                {#if cues.length === 0}
+                  <p class="hint" style="margin-top:8px;">Configura un movimiento y color en Pads, y pulsa «Guardar escena actual» para armar tu Cue List.</p>
+                {/if}
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="ls-section-head">
+                <div>
+                  <strong>Submasters</strong>
+                  <small>Faders independientes de intensidad y velocidad</small>
+                </div>
+              </div>
+              <div class="arena-sliders">
+                <div class="arena-slider-row">
+                  <span>Master</span>
+                  <input type="range" min="0" max="1" step="0.01" bind:value={show.master} onchange={pushControls} />
+                  <b>{Math.round(show.master * 100)}%</b>
+                </div>
+                <div class="arena-slider-row">
+                  <span>Tamaño Mov</span>
+                  <input type="range" min="0" max="1" step="0.01" bind:value={show.movement_size} onchange={pushControls} />
+                  <b>{Math.round(show.movement_size * 100)}%</b>
+                </div>
+                <div class="arena-slider-row">
+                  <span>Vel. Mov</span>
+                  <input type="range" min="0.1" max="4" step="0.05" bind:value={show.movement_speed} onchange={pushControls} />
+                  <b>{show.movement_speed.toFixed(2)}×</b>
+                </div>
+                <div class="arena-slider-row">
+                  <span>Vel. Efecto</span>
+                  <input type="range" min="0.1" max="4" step="0.05" bind:value={show.effect_speed} onchange={pushControls} />
+                  <b>{show.effect_speed.toFixed(2)}×</b>
+                </div>
+              </div>
+            </div>
+          </div>
         {:else if tab === 'fixtures'}
           <div class="panel ls-panel">
             <div class="ls-section-head">
@@ -1183,7 +1574,7 @@
                 <div class="ls-fixture-row ls-fixture-header">
                   <span>Nombre</span><span>Perfil</span><span>Modo</span><span>Universo</span><span>Dirección</span><span>Grupo</span><span></span>
                 </div>
-                {#each show.fixtures as fixture (fixture.id)}
+                {#each show.fixtures as fixture, fIdx (fixture.id)}
                   <div class="ls-fixture-row">
                     <input
                       class="map-input"
@@ -1252,7 +1643,11 @@
                       oninput={(event) => { fixture.group = event.currentTarget.value; }}
                       onchange={() => void applyConfig()}
                     />
-                    <button class="mini-btn danger" onclick={() => removeFixture(fixture.id)} title="Eliminar fixture">×</button>
+                    <div class="ls-row-actions">
+                      <button class="mini-btn" onclick={() => moveFixture(fIdx, -1)} disabled={fIdx === 0} title="Subir en orden de secuencia">▲</button>
+                      <button class="mini-btn" onclick={() => moveFixture(fIdx, 1)} disabled={fIdx === show.fixtures.length - 1} title="Bajar en orden de secuencia">▼</button>
+                      <button class="mini-btn danger" onclick={() => removeFixture(fixture.id)} title="Eliminar fixture">×</button>
+                    </div>
                   </div>
                 {/each}
               </div>
@@ -1595,6 +1990,9 @@
     {/if}
   </div>
 
+  {#if midiModalOpen}
+    <MidiModal snapshot={midiSnap} onClose={() => (midiModalOpen = false)} />
+  {/if}
   {#if toast}
     <div class="toast">{toast}</div>
   {/if}

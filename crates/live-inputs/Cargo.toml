@@ -1,0 +1,25 @@
+[package]
+name = "osvj-live-inputs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Entradas de vídeo en vivo para OSVJ: RTMP/RTSP, NDI dinámico y servidor Cámara Móvil WebRTC"
+repository = "https://github.com/byKarpe/OSVJ"
+keywords = ["vj", "rtmp", "ndi", "webrtc", "video"]
+categories = ["multimedia::video"]
+
+[dependencies]
+serde.workspace = true
+osvj-video-io = { path = "../video-io" }
+libloading = "0.8"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "logging"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util"] }
+tokio-rustls = "0.26"
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+
+[lints]
+workspace = true

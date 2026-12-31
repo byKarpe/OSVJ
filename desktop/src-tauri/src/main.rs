@@ -1,8 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod dxv_player;
+
+use dxv_player::{DxvPlayerState, DxvProbeDto};
 use osvj_dmx::lightshow::{
-    FixtureProfile, LightShow, LightShowController, PadInfo, UniverseStatus,
+    FixtureProfile, FixtureVisualState, LightShow, LightShowController, PadInfo, UniverseStatus,
 };
+use osvj_live_inputs::mobile_cam::{MobileCamManager, MobileCamServerInfo};
+use osvj_live_inputs::ndi::{NdiManager, NdiRuntimeStatus, NdiSourceInfo};
+use osvj_live_inputs::rtmp::{LiveStreamInfo, RtmpBridgeManager};
 use osvj_project_model::{
     BlendMode, BuiltinVisual, Clip, Composition, CrossfaderSide, Layer, MediaSource, OutputConfig,
     SliceConfig, SliceShape, TransformConfig,
@@ -1530,6 +1536,55 @@ fn is_dxv_video(path: &Path) -> bool {
 }
 
 #[tauri::command]
+fn dxv_probe(
+    app: AppHandle,
+    dxv: State<'_, DxvPlayerState>,
+    path: String,
+) -> Result<DxvProbeDto, String> {
+    let input = friendly_path(&PathBuf::from(&path));
+    // Permite abrir archivos directamente en la caché DXV de OSVJ o dentro de MediaRoots.
+    let dxv_cache_dir = friendly_path(&osvj_diagnostics::data_dir().join("dxv"));
+    let resolved = if input.starts_with(&dxv_cache_dir) && input.is_file() {
+        input
+    } else {
+        let safe = friendly_path(&app.state::<MediaRoots>().ensure(&input)?);
+        if is_dxv_video(&safe) {
+            safe
+        } else {
+            let sibling = osvj_dxv::suggested_output(&safe);
+            let cached = converted_dxv_path(&safe);
+            if cached_dxv_fresh(&safe, &sibling) {
+                sibling
+            } else if cached_dxv_fresh(&safe, &cached) {
+                cached
+            } else {
+                return Ok(DxvProbeDto {
+                    is_dxv: false,
+                    resolved_path: safe.display().to_string(),
+                    width: 0,
+                    height: 0,
+                    frames: 0,
+                    fps: 0.0,
+                    duration_secs: 0.0,
+                });
+            }
+        }
+    };
+    dxv.probe(&resolved)
+}
+
+#[tauri::command]
+fn dxv_get_frame(
+    dxv: State<'_, DxvPlayerState>,
+    path: String,
+    frame: usize,
+    rgba: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = dxv.read_gpu_frame(Path::new(&path), frame, rgba.unwrap_or(false))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 async fn dxv_missing(app: AppHandle, paths: Vec<String>) -> Vec<String> {
     let allowed: Vec<PathBuf> = {
         let roots = app.state::<MediaRoots>();
@@ -1545,6 +1600,7 @@ async fn dxv_missing(app: AppHandle, paths: Vec<String>) -> Vec<String> {
             .filter(|input| {
                 input.is_file()
                     && !is_dxv_video(input)
+                    && !cached_dxv_fresh(input, &osvj_dxv::suggested_output(input))
                     && !cached_dxv_fresh(input, &converted_dxv_path(input))
             })
             .map(|path| path.display().to_string())
@@ -1580,16 +1636,34 @@ async fn convert_video(app: AppHandle, path: String, target_height: u32) -> Resu
         if is_dxv_video(&input) {
             return Ok(format!("{} - ya es DXV3", input.display()));
         }
-        let output = converted_dxv_path(&input);
+        // Guardamos el DXV3 en la misma carpeta que el original (`<nombre>_dxv3.mov`)
+        // para que quede indexado automáticamente en el buscador (sección MOV / DXV3).
+        let output = osvj_dxv::suggested_output(&input);
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
         if cached_dxv_fresh(&input, &output) {
-            return Ok(format!("{} - DXV3 en caché", output.display()));
+            let _ = app.emit(
+                "dxv-convert-progress",
+                serde_json::json!({
+                    "frames": 0u64,
+                    "total_frames": 0u64,
+                    "percent": 100.0f32,
+                    "output_path": output.display().to_string(),
+                    "done": true
+                }),
+            );
+            return Ok(format!("{} - DXV3 ya existente", output.display()));
         }
         let cancel = AtomicBool::new(false);
         let target = Some((16_384, target_height));
-        osvj_dxv::convert_resized(
+        let emit_app = app.clone();
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let _ = emit_app.emit(
+            "dxv-convert-progress",
+            serde_json::json!({ "frames": 0u64, "total_frames": 0u64, "percent": 0.0f32, "fps_speed": 0.0f32, "backend": "Iniciando GPU…", "done": false }),
+        );
+        let result = osvj_dxv::convert_resized_with_progress(
             &ffmpeg,
             &input,
             &output,
@@ -1597,17 +1671,46 @@ async fn convert_video(app: AppHandle, path: String, target_height: u32) -> Resu
             false,
             target,
             &cancel,
-            |_frames| {},
-        )
-        .map(|summary| {
-            format!(
-                "{} · {}×{} · {} fotogramas",
-                output.display(),
-                summary.width,
-                summary.height,
-                summary.frames
-            )
-        })
+            |p| {
+                let now = Instant::now();
+                if now.duration_since(last_emit) >= Duration::from_millis(120) {
+                    last_emit = now;
+                    let _ = emit_app.emit(
+                        "dxv-convert-progress",
+                        serde_json::json!({
+                            "frames": p.frames,
+                            "total_frames": p.total_frames,
+                            "percent": p.percent,
+                            "fps_speed": p.fps_speed,
+                            "backend": p.backend,
+                            "done": false
+                        }),
+                    );
+                }
+            },
+        );
+        match result {
+            Ok(summary) => {
+                let _ = emit_app.emit(
+                    "dxv-convert-progress",
+                    serde_json::json!({
+                        "frames": summary.frames,
+                        "total_frames": summary.frames,
+                        "percent": 100.0f32,
+                        "output_path": output.display().to_string(),
+                        "done": true
+                    }),
+                );
+                Ok(format!(
+                    "{} · {}×{} · {} fotogramas",
+                    output.display(),
+                    summary.width,
+                    summary.height,
+                    summary.frames
+                ))
+            }
+            Err(err) => Err(err),
+        }
     })
     .await
     .map_err(|err| err.to_string())?
@@ -1662,6 +1765,94 @@ fn lightshow_status(state: State<'_, LightShowHandle>) -> Result<Vec<UniverseSta
         .lock()
         .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
     Ok(controller.universe_status())
+}
+
+#[tauri::command]
+fn lightshow_preview(state: State<'_, LightShowHandle>) -> Result<Vec<FixtureVisualState>, String> {
+    let controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    Ok(controller.live_fixture_states(Instant::now()))
+}
+
+#[tauri::command]
+fn live_rtmp_list(rtmp: State<'_, RtmpBridgeManager>) -> Vec<LiveStreamInfo> {
+    rtmp.list()
+}
+
+#[tauri::command]
+fn live_rtmp_start_pull(
+    rtmp: State<'_, RtmpBridgeManager>,
+    name: String,
+    url: String,
+) -> Result<LiveStreamInfo, String> {
+    rtmp.start_pull(name, url)
+}
+
+#[tauri::command]
+fn live_rtmp_start_push(
+    rtmp: State<'_, RtmpBridgeManager>,
+    name: String,
+    port: u16,
+    stream_key: String,
+) -> Result<LiveStreamInfo, String> {
+    rtmp.start_push(name, port, stream_key)
+}
+
+#[tauri::command]
+fn live_rtmp_stop(rtmp: State<'_, RtmpBridgeManager>, id: String) -> bool {
+    rtmp.stop(&id)
+}
+
+#[tauri::command]
+fn live_ndi_status(ndi: State<'_, NdiManager>) -> NdiRuntimeStatus {
+    ndi.status()
+}
+
+#[tauri::command]
+async fn live_ndi_discover(
+    app: AppHandle,
+    timeout_ms: Option<u32>,
+) -> Result<Vec<NdiSourceInfo>, String> {
+    let ms = timeout_ms.unwrap_or(1000);
+    tauri::async_runtime::spawn_blocking(move || app.state::<NdiManager>().discover(ms))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn live_ndi_connect(ndi: State<'_, NdiManager>, source_name: String) -> Result<(), String> {
+    ndi.connect(source_name)
+}
+
+#[tauri::command]
+fn live_ndi_disconnect(ndi: State<'_, NdiManager>, source_name: String) -> bool {
+    ndi.disconnect(&source_name)
+}
+
+#[tauri::command]
+fn live_ndi_get_frame(
+    ndi: State<'_, NdiManager>,
+    source_name: String,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = ndi.latest_frame(&source_name).unwrap_or_default();
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+fn live_mobile_start(mobile: State<'_, MobileCamManager>) -> Result<MobileCamServerInfo, String> {
+    mobile.start()
+}
+
+#[tauri::command]
+fn live_mobile_stop(mobile: State<'_, MobileCamManager>) {
+    mobile.stop();
+}
+
+#[tauri::command]
+fn live_mobile_info(mobile: State<'_, MobileCamManager>) -> Option<MobileCamServerInfo> {
+    mobile.info()
 }
 
 #[derive(Serialize, Clone)]
@@ -1944,6 +2135,10 @@ fn main() {
         .manage(LiveOutputState::default())
         .manage(ResourcesState::default())
         .manage(MediaRoots::new())
+        .manage(DxvPlayerState::default())
+        .manage(RtmpBridgeManager::default())
+        .manage(NdiManager::default())
+        .manage(MobileCamManager::default())
         .manage(LightShowHandle(lightshow))
         .setup(|app| {
             let scope = app.asset_protocol_scope();
@@ -1967,6 +2162,8 @@ fn main() {
             resource_usage,
             save_project,
             save_settings,
+            dxv_probe,
+            dxv_get_frame,
             dxv_missing,
             convert_video,
             list_monitors,
@@ -1976,12 +2173,25 @@ fn main() {
             toggle_live_output,
             lightshow_snapshot,
             lightshow_status,
+            lightshow_preview,
             lightshow_apply_config,
             lightshow_apply_pad,
             lightshow_set_override,
             lightshow_set_controls,
             lightshow_import_ofl,
-            lightshow_add_profile
+            lightshow_add_profile,
+            live_rtmp_list,
+            live_rtmp_start_pull,
+            live_rtmp_start_push,
+            live_rtmp_stop,
+            live_ndi_status,
+            live_ndi_discover,
+            live_ndi_connect,
+            live_ndi_disconnect,
+            live_ndi_get_frame,
+            live_mobile_start,
+            live_mobile_stop,
+            live_mobile_info
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar OSVJ");

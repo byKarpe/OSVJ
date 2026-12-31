@@ -58,6 +58,42 @@ impl MovVideo {
     pub fn is_dxv(&self) -> bool {
         matches!(&self.codec, b"DXD3" | b"DXV3" | b"dxv3")
     }
+
+    /// Duración total del vídeo en segundos.
+    #[must_use]
+    pub fn duration_secs(&self) -> f32 {
+        if self.timescale == 0 || self.samples.is_empty() {
+            return 0.0;
+        }
+        let total: u64 = self.samples.iter().map(|s| u64::from(s.duration)).sum();
+        total as f32 / self.timescale as f32
+    }
+
+    /// Velocidad nominal en fotogramas por segundo.
+    #[must_use]
+    pub fn fps(&self) -> f32 {
+        let dur = self.duration_secs();
+        if dur <= 0.0001 || self.samples.is_empty() {
+            return 30.0;
+        }
+        (self.samples.len() as f32 / dur).clamp(1.0, 240.0)
+    }
+
+    /// Lee los bytes comprimidos del fotograma `index` desde el archivo ya abierto.
+    pub fn read_sample(&self, file: &mut File, index: usize) -> Result<Vec<u8>, String> {
+        let Some(sample) = self.samples.get(index) else {
+            return Err(format!("fotograma {index} fuera de rango"));
+        };
+        if sample.size == 0 || sample.size > 64 * 1024 * 1024 {
+            return Err("tamaño de fotograma DXV inválido".to_owned());
+        }
+        file.seek(SeekFrom::Start(sample.offset))
+            .map_err(|e| format!("error posicionando en fotograma {index}: {e}"))?;
+        let mut buf = vec![0u8; sample.size as usize];
+        file.read_exact(&mut buf)
+            .map_err(|e| format!("error leyendo fotograma {index}: {e}"))?;
+        Ok(buf)
+    }
 }
 
 /// Lee el átomo `moov` completo (suele estar al final del archivo).
@@ -443,6 +479,12 @@ mod tests {
         let first = video.samples[0];
         assert!(first.size > 12);
         assert!(first.offset + u64::from(first.size) <= bytes);
+        let mut file = File::open(&path).expect("reabrir");
+        let raw = video.read_sample(&mut file, 1).expect("leer sample 1");
+        let decoded = crate::decode_packet(&raw, video.width, video.height).expect("decodificar");
+        assert_eq!(decoded.format, crate::DxtFormat::Bc1);
+        assert_eq!((decoded.width, decoded.height), (32, 16));
+        assert!((video.fps() - 30.0).abs() < 0.5);
         let _ = std::fs::remove_file(path);
     }
 }

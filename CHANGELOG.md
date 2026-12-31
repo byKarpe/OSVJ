@@ -1,5 +1,40 @@
 # Changelog — OpenSource VJ (OSVJ)
 
+## v1.0.0-beta.1 (1.0 Beta — La Navaja Suiza para Trabajar en Vivo)
+
+> **Nota del proyecto:** Estamos construyendo una **navaja suiza open-source y gratuita** con todo lo necesario para trabajar en vivo — visuales, mapeo LED, iluminación DMX en 3D, MIDI, capturadoras, NDI, RTMP y cámaras móviles en un solo programa.
+
+### Motor de Vídeo GPU DXV3 (Conversión y Reproducción sin Tirones)
+- **Codificador DXV3 por Compute Shader GPU (`wgpu 30` / WGSL)**: comprime bloques BC1 (DXT1) y BC3 (DXT5 con alfa) directamente en la tarjeta gráfica con decodificación hardware (`-hwaccel auto`) y pipeline paralelo.
+- **Reproductor DXV3 nativo en GPU (WebGL2 S3TC + fallback RGBA)**: entrega binaria directa desde Rust sin Base64 para **EN VIVO**, **Salidas en Vivo**, **HDMI/Virtual** y **PREVIEW**.
+- **Indexación automática y barra de progreso real**: guarda el `*_dxv3.mov` junto al archivo original, refresca la carpeta al terminar y muestra porcentaje real (`0%–100%`), velocidad en FPS y nombre de tu GPU.
+- **Detección automática de FFmpeg**: localiza `ffmpeg.exe` incluido junto al programa, en `dist/ffmpeg/`, `C:\ffmpeg\bin`, Winget/Scoop/Choco y `PATH`.
+
+### Estudio VJ estilo Resolume Arena
+- **3er Visor `SALIDAS EN VIVO`**: muestra 1 salida completa o varias salidas lado a lado con los cortes en tiempo real.
+- **Grupos de Capas jerárquicos**: crea grupos, asígnalos dentro de otros grupos, controla opacidad/bypass/expulsión grupal y rutéalos a cortes en Mapeo.
+- **Decks múltiples (`+ Deck`), Cuantización al Beat (`Q: Off / 1 Beat / 1 Compás / 2 Compases`) y Autopilot (`→` / `🔀`)**.
+- **Fuentes integradas (`Archivos` | `Fuentes`)**: 9 generadores en tiempo real (Plasma, Anillos, Franjas, Damero, Estrellas, Espiral, Gradiente, Color Sólido y **Texto en Vivo**).
+- **Transporte avanzado de Clip**: modo **Piano (Hold)**, **Loop / Una vez / Ping-Pong**, **BPM Sync**, recorte **In/Out** y **4 Cue Points**.
+- **Auto-Transiciones por capa**, **Master Composition FX (`Comp`)** y **Audio-Reactivo FFT en vivo** (Graves / Medios / Agudos → Latido Zoom y Flash Brillo).
+- **Interacción estilo Arena**: botón de nombre sobre cada clip para **PREVIEW**, doble clic en imagen para **LIVE**, clic derecho directo para menú completo, buscador agrupado en **MOV / DXV3 sin pérdidas** y **MP4 / Otros**, **monitores y bloques arrastrables** con botón **`🔒 Bloquear diseño`**, y nombre de proyecto editable.
+- **Mapeo LED corregido**: proporción real 1:1 del vídeo base en cortes (sin apaisarse) + **«Ver capa sobre cortes»** mostrando el vídeo base completo semitransparente para reencuadrar.
+
+### Entradas de Vídeo en Vivo y Cámara Móvil
+- **Capturadoras externas USB-HDMI** (Elgato, Cam Link, Blackmagic, OBS Virtual Cam, webcams) con detección en caliente hasta 1080p60.
+- **Entradas RTMP (Pull y Servidor Push local) + RTSP / SRT / HLS** en baja latencia.
+- **Entradas NDI en red local** con carga dinámica de `Processing.NDI.Lib.x64.dll` (sin errores si no está instalada).
+- **Cámara Móvil por Wi-Fi (iPhone Web App + App Android)**: servidor HTTPS local con **QR vectorial 100% offline**, WebRTC P2P y fallback automático **Wi-Fi Directo por WebSocket** a prueba de firewall, más proyecto nativo Android Kotlin en `mobile/android-cam/`.
+- **Slots de entrada externa en celdas vacías**: crea slots vacíos desde clic derecho y asígnalos en caliente desde **Entradas**.
+
+### Control MIDI Nativo (Akai + Launchpad)
+- **Perfiles nativos Akai** (`APC Mini / mk2`, `APC40 / mkII`, `LPD8 / MPK Mini`) y **Launchpad Genérico 8×8** (Programmer/MK2 y XY clásico) con **LED Feedback** en pads y **MIDI Learn** libre para Estudio y LightShow.
+
+### LightShow DMX 3D y FreeStyler X2
+- **Visualizador 3D en tiempo real**: cámara orbital 3D (vistas 3D, Frente, Arriba, DJ), layouts físicos (Truss, Piso, Arco, Doble fila), humo volumétrico, haces por categoría de luz y clic para seleccionar fixtures.
+- **Orden de luces (`◀`/`▶`, `▲`/`▼`) y orden de escenas en Cue List** para armar secuencias exactas.
+- **24 fixtures integrados + 15 presets de fiesta/club** (Ballyhoo, Abanico, Tilt Drop, Flyout, Cruce en X, Policía, Fuego, Blinder, Rave UV, etc.) + **Freeze**, **TAP BPM**, **Override Buttons** y **Submasters**.
+
 ## v0.14.0
 
 ### Nuevas funciones profesionales para pantallas LED y Mapeo

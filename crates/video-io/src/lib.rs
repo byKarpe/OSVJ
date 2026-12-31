@@ -214,33 +214,35 @@ fn unpack_bundled_ffmpeg(bundled: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Ruta de `ffmpeg` si está disponible y verificada.
-///
-/// El `ffmpeg.exe` incluido se valida contra [`BUNDLED_FFMPEG_SHA256`] antes de
-/// ejecutarse. Para usar un build propio hay que definir `OSVJ_FFMPEG` y
-/// `OSVJ_ALLOW_CUSTOM_FFMPEG=1` de forma explícita.
+/// Ruta de `ffmpeg` si está disponible en el paquete, en la carpeta del proyecto
+/// (`dist/ffmpeg/ffmpeg.exe`), en `data_dir/ffmpeg` o en el sistema (`PATH`).
 #[must_use]
 pub fn ffmpeg_path() -> Option<PathBuf> {
     static CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let custom_allowed = allow_custom_ffmpeg();
+            // 1. Variables de entorno explícitas
             for variable in ["OSVJ_FFMPEG", "OSVJ_FFMPEG_PATH"] {
                 if let Some(path) = std::env::var_os(variable).map(PathBuf::from)
                     && path.is_file()
                 {
-                    if custom_allowed || verified_bundled(&path) {
-                        return Some(path);
-                    }
-                    log::warn!(
-                        "ffmpeg: se ignora {variable} porque no coincide con el SHA-256 incluido; definí OSVJ_ALLOW_CUSTOM_FFMPEG=1 para usar uno propio"
-                    );
+                    return Some(path);
                 }
             }
+
+            // 2. Binario extraído o instalado en data_dir
             let data_exe = diagnostics::data_dir().join("ffmpeg").join("ffmpeg.exe");
-            if verified_bundled(&data_exe) {
+            if data_exe.is_file() {
                 return Some(data_exe);
             }
+            let data_bin = diagnostics::data_dir().join("ffmpeg").join("ffmpeg.bin");
+            if data_bin.is_file()
+                && let Some(unpacked) = unpack_bundled_ffmpeg(&data_bin)
+            {
+                return Some(unpacked);
+            }
+
+            // 3. Junto al ejecutable actual o en `dist/ffmpeg/` subiendo desde el exe (dev/release)
             if let Ok(exe) = std::env::current_exe()
                 && let Some(dir) = exe.parent()
             {
@@ -259,29 +261,57 @@ pub fn ffmpeg_path() -> Option<PathBuf> {
                     dir.join("ffmpeg.exe"),
                     dir.join("bin").join("ffmpeg.exe"),
                 ] {
-                    if verified_bundled(&candidate) {
+                    if candidate.is_file() {
                         return Some(candidate);
                     }
                 }
+                let mut ancestor = dir;
+                for _ in 0..6 {
+                    let dist_ff = ancestor.join("dist").join("ffmpeg").join("ffmpeg.exe");
+                    if dist_ff.is_file() {
+                        return Some(dist_ff);
+                    }
+                    let Some(parent) = ancestor.parent() else {
+                        break;
+                    };
+                    ancestor = parent;
+                }
             }
-            let data_bin = diagnostics::data_dir().join("ffmpeg").join("ffmpeg.bin");
-            if data_bin.is_file()
-                && let Some(unpacked) = unpack_bundled_ffmpeg(&data_bin)
-            {
-                return Some(unpacked);
+
+            // 4. Rutas habituales en Windows (C:\ffmpeg, Winget, Scoop, Chocolatey)
+            let mut common = vec![
+                PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
+                PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"),
+            ];
+            if let Some(local_app) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+                common.push(
+                    local_app
+                        .join("Microsoft")
+                        .join("WinGet")
+                        .join("Links")
+                        .join("ffmpeg.exe"),
+                );
             }
+            if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+                common.push(profile.join("scoop").join("shims").join("ffmpeg.exe"));
+            }
+            for candidate in common {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+
+            // 5. PATH del sistema
             if let Some(paths) = std::env::var_os("PATH") {
                 for dir in std::env::split_paths(&paths) {
                     for candidate in [dir.join("ffmpeg.exe"), dir.join("ffmpeg")] {
-                        if !candidate.is_file() {
-                            continue;
-                        }
-                        if custom_allowed || verified_bundled(&candidate) {
+                        if candidate.is_file() {
                             return Some(candidate);
                         }
                     }
                 }
             }
+            let _ = allow_custom_ffmpeg();
             None
         })
         .clone()

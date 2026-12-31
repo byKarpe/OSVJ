@@ -1,19 +1,26 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
+  import DxvGpuCanvas from './DxvGpuCanvas.svelte';
+  import { invalidateDxvCache, probeDxv, type DxvProbeInfo } from './dxvGpu';
   import logoFull from './assets/logo-full.png';
   import logoMark from './assets/logo-mark.png';
   import LightShow from './LightShow.svelte';
   import LedWallBuilder, { type LedMappingExport } from './LedWallBuilder.svelte';
-  import MappedOutputCanvas from './MappedOutputCanvas.svelte';
+  import MappedOutputCanvas, { type LayerGroupState } from './MappedOutputCanvas.svelte';
   import LiveComposite, {
     type CompositeFx,
     type CompositeLayer,
     type CompositeTransform,
+    type MasterCompositionFx,
   } from './LiveComposite.svelte';
   import { language, initLanguage, setLanguage, locale, translated } from './i18n';
   import { THEMES, loadSavedTheme, saveTheme, type ThemeId } from './themes';
+  import { midiEngine, type MidiAction, type MidiEngineSnapshot } from './midi';
+  import MidiModal from './MidiModal.svelte';
+  import LiveInputsModal, { type LiveInputAssignment } from './LiveInputsModal.svelte';
 
   interface DriveDto {
     name: string;
@@ -32,6 +39,16 @@
     subtitle: string;
     speed: number;
     loop_play: boolean;
+    triggerMode?: 'normal' | 'piano';
+    playMode?: 'loop' | 'once' | 'bounce';
+    bpmSync?: boolean;
+    inPoint?: number;
+    outPoint?: number;
+    cuePoints?: (number | null)[];
+    seekRequest?: { frac: number; nonce: number };
+    textContent?: string;
+    textColor?: string;
+    solidColor?: string;
   }
   interface LayerDto {
     name: string;
@@ -41,6 +58,7 @@
     crossfade: string;
     transform: CompositeTransform;
     clips: (ClipDto | null)[];
+    transitionDuration?: number;
   }
   interface ProjectMediaDto {
     name: string;
@@ -292,7 +310,173 @@
   let liveClips = $state<Record<number, LiveClip>>({});
   let soloLayer = $state<number | null>(null);
   let layerFx = $state<Record<number, CompositeFx>>({});
+  const GROUP_COLORS = ['#2bd4ff', '#c04bff', '#ff5f8f', '#28c840', '#febc2e', '#ff7a18'];
+  let layerGroups = $state<LayerGroupState[]>(loadLayerGroups());
+  let showOutputsMonitor = $state<boolean>(true);
+  interface LayerGroupStateLocal {
+    id: string;
+    name: string;
+    clipsByLayer: (ClipDto | null)[][];
+  }
+
   let activeColumn = $state<number | null>(null);
+  let quantize = $state<'off' | 'beat' | 'bar' | '2bars'>('off');
+  let autopilot = $state<'off' | 'forward' | 'random'>('off');
+  let autopilotBeats = $state<number>(16);
+  let totalBeats = 0;
+  let pendingTrigger = $state<{ type: 'column'; column: number } | { type: 'cell'; layer: number; column: number } | null>(null);
+  let decks = $state<LayerGroupStateLocal[]>([]);
+  let activeDeckIndex = $state<number>(0);
+
+  function snapshotCurrentDeckClips(): (ClipDto | null)[][] {
+    if (!project) return [];
+    return project.layers.map((l) => l.clips.map((c) => (c ? { ...c } : null)));
+  }
+
+  function ensureDecksInitialized() {
+    if (!project || decks.length > 0) return;
+    decks = [{ id: 'deck-1', name: 'Deck 1', clipsByLayer: snapshotCurrentDeckClips() }];
+    activeDeckIndex = 0;
+  }
+
+  function switchDeck(index: number) {
+    if (!project || index < 0 || index >= decks.length || index === activeDeckIndex) return;
+    // Guarda los clips actuales en el deck saliente sin detener lo que está EN VIVO.
+    decks[activeDeckIndex].clipsByLayer = snapshotCurrentDeckClips();
+    activeDeckIndex = index;
+    const incoming = decks[index].clipsByLayer;
+    project.layers.forEach((layer, li) => {
+      const row = incoming[li];
+      layer.clips = Array.from({ length: project!.columns }, (_, ci) => (row?.[ci] ? { ...row[ci]! } : null));
+    });
+    showToast(`Deck activo: ${decks[index].name}`);
+  }
+
+  function addDeck() {
+    if (!project) return;
+    ensureDecksInitialized();
+    decks[activeDeckIndex].clipsByLayer = snapshotCurrentDeckClips();
+    const num = decks.length + 1;
+    const emptyClips = project.layers.map(() => Array.from({ length: project!.columns }, () => null));
+    decks = [...decks, { id: `deck-${Date.now().toString(36)}`, name: `Deck ${num}`, clipsByLayer: emptyClips }];
+    switchDeck(decks.length - 1);
+  }
+
+  function loadLayerGroups(): LayerGroupState[] {
+    try {
+      const raw = localStorage.getItem('osvj.layerGroups');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as LayerGroupState[];
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  function persistLayerGroups() {
+    try {
+      localStorage.setItem('osvj.layerGroups', JSON.stringify(layerGroups));
+    } catch {
+      // ignore
+    }
+  }
+
+  function addLayerGroup() {
+    const num = layerGroups.length + 1;
+    const id = `g-${Date.now().toString(36)}-${num}`;
+    const color = GROUP_COLORS[(num - 1) % GROUP_COLORS.length];
+    layerGroups = [
+      ...layerGroups,
+      {
+        id,
+        name: `Grupo ${num}`,
+        color,
+        opacity: 1,
+        visible: true,
+        parentGroupId: null,
+        layerIndices: activeCell ? [activeCell.layer] : [0],
+      },
+    ];
+    persistLayerGroups();
+    showToast(`Grupo ${num} creado`);
+  }
+
+  function removeLayerGroup(groupId: string) {
+    layerGroups = layerGroups
+      .filter((g) => g.id !== groupId)
+      .map((g) => (g.parentGroupId === groupId ? { ...g, parentGroupId: null } : g));
+    persistLayerGroups();
+  }
+
+  function toggleLayerInGroup(groupId: string, layerIdx: number) {
+    layerGroups = layerGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      const exists = g.layerIndices.includes(layerIdx);
+      const next = exists
+        ? g.layerIndices.filter((i) => i !== layerIdx)
+        : [...g.layerIndices, layerIdx].sort((a, b) => a - b);
+      return { ...g, layerIndices: next };
+    });
+    persistLayerGroups();
+  }
+
+  function isDescendantGroup(candidateParentId: string, childId: string, seen = new Set<string>()): boolean {
+    if (candidateParentId === childId || seen.has(candidateParentId)) return true;
+    seen.add(candidateParentId);
+    const parent = layerGroups.find((g) => g.id === candidateParentId);
+    if (!parent || !parent.parentGroupId) return false;
+    return isDescendantGroup(parent.parentGroupId, childId, seen);
+  }
+
+  function setGroupParent(groupId: string, parentId: string | null) {
+    if (parentId && isDescendantGroup(parentId, groupId)) {
+      showToast('No se puede crear un bucle entre grupos');
+      return;
+    }
+    layerGroups = layerGroups.map((g) => (g.id === groupId ? { ...g, parentGroupId: parentId } : g));
+    persistLayerGroups();
+  }
+
+  function ejectGroupLayers(groupId: string) {
+    const collect = (id: string, acc: Set<number>, seen = new Set<string>()) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const g = layerGroups.find((item) => item.id === id);
+      if (!g) return;
+      for (const li of g.layerIndices) acc.add(li);
+      for (const child of layerGroups) {
+        if (child.parentGroupId === id) collect(child.id, acc, seen);
+      }
+    };
+    const indices = new Set<number>();
+    collect(groupId, indices);
+    for (const li of indices) clearLayer(li);
+  }
+
+  function groupsForLayer(layerIdx: number): LayerGroupState[] {
+    return layerGroups.filter((g) => g.layerIndices.includes(layerIdx));
+  }
+
+  function effectiveGroupModifier(layerIdx: number): { visible: boolean; opacity: number } {
+    const direct = layerGroups.filter((g) => g.layerIndices.includes(layerIdx));
+    if (direct.length === 0) return { visible: true, opacity: 1 };
+    let visible = true;
+    let opacity = 1;
+    const visit = (g: LayerGroupState, seen = new Set<string>()) => {
+      if (seen.has(g.id)) return;
+      seen.add(g.id);
+      if (!g.visible) visible = false;
+      opacity *= g.opacity;
+      if (g.parentGroupId) {
+        const parent = layerGroups.find((p) => p.id === g.parentGroupId);
+        if (parent) visit(parent, seen);
+      }
+    };
+    for (const g of direct) visit(g);
+    return { visible, opacity };
+  }
   let playing = $state(false);
   let blackout = $state(false);
   let beatIndex = $state(0);
@@ -306,7 +490,284 @@
   let suppressNextCardClick = false;
   let osDragActive = $state(false);
   let searchInputEl = $state<HTMLInputElement | null>(null);
-  let inspectorTab = $state<'clip' | 'layer' | 'fx'>('clip');
+  let inspectorTab = $state<'clip' | 'layer' | 'fx' | 'comp'>('clip');
+  let libraryTab = $state<'files' | 'sources'>('files');
+  let midiModalOpen = $state(false);
+  let liveInputsModalOpen = $state(false);
+
+  function createExternalInputSlot(
+    layerIndex: number,
+    columnIndex: number,
+    kind: 'capture' | 'mobile' | 'ndi' | 'stream',
+  ) {
+    if (!project) return;
+    const layer = project.layers[layerIndex];
+    if (!layer) return;
+    const labels: Record<'capture' | 'mobile' | 'ndi' | 'stream', { name: string; sub: string }> = {
+      capture: { name: 'Capturadora (sin asignar)', sub: 'Slot Capturadora · Asigna en Entradas' },
+      mobile: { name: 'Cámara Móvil (esperando)', sub: 'Slot Móvil · Conecta en Entradas' },
+      ndi: { name: 'Entrada NDI (sin asignar)', sub: 'Slot NDI · Selecciona en Entradas' },
+      stream: { name: 'Stream RTMP (sin asignar)', sub: 'Slot RTMP · Conecta en Entradas' },
+    };
+    const meta = labels[kind];
+    layer.clips[columnIndex] = {
+      name: meta.name,
+      kind,
+      path: null,
+      subtitle: meta.sub,
+      speed: 1,
+      loop_play: true,
+    };
+    selectCell(layerIndex, columnIndex);
+    showToast(`${meta.name} creado en ${layer.name} · Col ${columnIndex + 1}`);
+  }
+
+  function assignLiveInput(input: LiveInputAssignment, launchNow: boolean) {
+    if (!project) return;
+    // 1. Si la celda activa ya es un slot de este tipo, usarla.
+    // 2. Si no, buscar una celda/slot existente de este mismo tipo (priorizando slots sin asignar).
+    let target = activeCell ?? { layer: 0, column: 0 };
+    const activeClip = project.layers[target.layer]?.clips?.[target.column] ?? null;
+    if (!(activeClip && activeClip.kind === input.kind)) {
+      let unassignedMatch: { layer: number; column: number } | null = null;
+      let anyMatch: { layer: number; column: number } | null = null;
+      for (let li = 0; li < project.layers.length; li += 1) {
+        const clips = project.layers[li].clips;
+        for (let ci = 0; ci < clips.length; ci += 1) {
+          const c = clips[ci];
+          if (c && c.kind === input.kind) {
+            if (!c.path && !unassignedMatch) unassignedMatch = { layer: li, column: ci };
+            if (!anyMatch) anyMatch = { layer: li, column: ci };
+          }
+        }
+      }
+      if (unassignedMatch) target = unassignedMatch;
+      else if (anyMatch) target = anyMatch;
+    }
+
+    const layer = project.layers[target.layer];
+    if (!layer) return;
+    const clip: ClipDto = {
+      name: input.name,
+      kind: input.kind,
+      path: input.path,
+      subtitle: input.subtitle,
+      speed: 1,
+      loop_play: true,
+    };
+    layer.clips[target.column] = clip;
+    // Si esa celda ya estaba lanzada en EN VIVO, actualiza el stream en caliente sin cortes!
+    if (liveClips[target.layer]?.column === target.column) {
+      liveClips = { ...liveClips, [target.layer]: { clip, column: target.column } };
+    }
+    selectCell(target.layer, target.column);
+    if (launchNow) triggerCell(target.layer, target.column);
+    else showToast(`Entrada «${input.name}» asignada a ${layer.name} · Col ${target.column + 1}`);
+    liveInputsModalOpen = false;
+  }
+  let midiSnap = $state<MidiEngineSnapshot>(midiEngine.getSnapshot());
+  let midiPulse = $state(false);
+  let midiPulseTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function handleStudioMidiAction(action: MidiAction) {
+    if (appMode !== 'studio' || !project) return;
+    midiPulse = true;
+    if (midiPulseTimer) clearTimeout(midiPulseTimer);
+    midiPulseTimer = setTimeout(() => (midiPulse = false), 140);
+
+    if (action.kind === 'triggerCell') {
+      if (action.layer < project.layers.length && action.column < project.columns) {
+        triggerCell(action.layer, action.column);
+      }
+    } else if (action.kind === 'triggerColumn') {
+      if (action.column < project.columns) triggerColumn(action.column);
+    } else if (action.kind === 'layerOpacity') {
+      const l = project.layers[action.layer];
+      if (l) l.opacity = Math.max(0, Math.min(1, action.value));
+    } else if (action.kind === 'master') {
+      project.master_opacity = Math.max(0, Math.min(1, action.value));
+    } else if (action.kind === 'crossfader') {
+      project.crossfader = Math.max(0, Math.min(1, action.value));
+    } else if (action.kind === 'blackout') {
+      blackout = !blackout;
+    } else if (action.kind === 'stopAll') {
+      stopAll();
+    } else if (action.kind === 'playToggle') {
+      togglePlay();
+    } else if (action.kind === 'tapTempo') {
+      tapTempo();
+    }
+  }
+
+  $effect(() => {
+    if (!project || appMode !== 'studio' || !midiSnap.connected || !midiSnap.ledFeedback) return;
+    const grid: ('off' | 'filled' | 'playing' | 'selected')[][] = project.layers.map((layer, li) =>
+      layer.clips.map((clip, ci) => {
+        if (liveClips[li]?.column === ci && clip) return 'playing';
+        if (activeCell?.layer === li && activeCell?.column === ci) return 'selected';
+        return clip ? 'filled' : 'off';
+      }),
+    );
+    midiEngine.syncMatrixLeds(grid);
+  });
+
+  function defaultMasterFx(): MasterCompositionFx {
+    return {
+      brightness: 1,
+      contrast: 1,
+      saturation: 1,
+      hue: 0,
+      invert: 0,
+      strobe: 0,
+      fftBand: 'low',
+      fftScale: 0.35,
+      fftBrightness: 0.25,
+    };
+  }
+  let masterFx = $state<MasterCompositionFx>(defaultMasterFx());
+  let fftEnabled = $state(false);
+  let fftGain = $state(1.4);
+  let fftBands = $state({ low: 0, mid: 0, high: 0 });
+  let fftLevel = $derived.by(() => {
+    if (!fftEnabled) return 0;
+    const raw =
+      masterFx.fftBand === 'low'
+        ? fftBands.low
+        : masterFx.fftBand === 'mid'
+          ? fftBands.mid
+          : masterFx.fftBand === 'high'
+            ? fftBands.high
+            : (fftBands.low + fftBands.mid + fftBands.high) / 3;
+    return Math.min(1, raw * fftGain);
+  });
+  let fftAudioCtx: AudioContext | null = null;
+  let fftStream: MediaStream | null = null;
+  let fftRaf = 0;
+
+  async function toggleAudioFft() {
+    if (fftEnabled) {
+      fftEnabled = false;
+      cancelAnimationFrame(fftRaf);
+      fftStream?.getTracks().forEach((t) => t.stop());
+      fftStream = null;
+      if (fftAudioCtx) {
+        void fftAudioCtx.close().catch(() => {});
+        fftAudioCtx = null;
+      }
+      fftBands = { low: 0, mid: 0, high: 0 };
+      showToast('Audio FFT desactivado');
+      return;
+    }
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Captura de audio no disponible en este WebView');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      fftStream = stream;
+      fftAudioCtx = ctx;
+      fftEnabled = true;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!fftEnabled) return;
+        analyser.getByteFrequencyData(data);
+        let low = 0;
+        let mid = 0;
+        let high = 0;
+        for (let i = 0; i < 8; i += 1) low += data[i];
+        for (let i = 8; i < 36; i += 1) mid += data[i];
+        for (let i = 36; i < 96; i += 1) high += data[i];
+        fftBands = {
+          low: low / (8 * 255),
+          mid: mid / (28 * 255),
+          high: high / (60 * 255),
+        };
+        fftRaf = requestAnimationFrame(tick);
+      };
+      fftRaf = requestAnimationFrame(tick);
+      showToast('Audio FFT activo (Graves / Medios / Agudos)');
+    } catch (err) {
+      showToast(`Audio FFT: ${String(err)}`);
+    }
+  }
+
+  interface BuiltinSourceDef {
+    id: string;
+    name: string;
+    kind: 'builtin' | 'solid' | 'text';
+    subtitle: string;
+    color: string;
+  }
+  const BUILTIN_SOURCES: BuiltinSourceDef[] = [
+    { id: 'src-plasma', name: 'Plasma', kind: 'builtin', subtitle: 'Generador Shader', color: '#c04bff' },
+    { id: 'src-rings', name: 'Anillos', kind: 'builtin', subtitle: 'Generador Radial', color: '#2bd4ff' },
+    { id: 'src-stripes', name: 'Franjas', kind: 'builtin', subtitle: 'Barrido Geométrico', color: '#ff3ea5' },
+    { id: 'src-checker', name: 'Damero', kind: 'builtin', subtitle: 'Patrón Club', color: '#8b5cf6' },
+    { id: 'src-stars', name: 'Estrellas', kind: 'builtin', subtitle: 'Campo Espacial', color: '#38bdf8' },
+    { id: 'src-spiral', name: 'Espiral', kind: 'builtin', subtitle: 'Túnel Hipnótico', color: '#f43f5e' },
+    { id: 'src-gradient', name: 'Gradiente', kind: 'builtin', subtitle: 'Degradado Vivo', color: '#10b981' },
+    { id: 'src-solid', name: 'Color Sólido', kind: 'solid', subtitle: 'Fondo / Blinder', color: '#c04bff' },
+    { id: 'src-text', name: 'Texto en Vivo', kind: 'text', subtitle: 'Título / DJ / Aviso', color: '#ffffff' },
+  ];
+
+  function assignBuiltinSource(src: BuiltinSourceDef, launchNow = false) {
+    if (!project) return;
+    const target = activeCell ?? { layer: 0, column: 0 };
+    const layer = project.layers[target.layer];
+    if (!layer) return;
+    const clip: ClipDto = {
+      name: src.name,
+      kind: src.kind,
+      path: null,
+      subtitle: src.subtitle,
+      speed: 1,
+      loop_play: true,
+      triggerMode: 'normal',
+      playMode: 'loop',
+      bpmSync: false,
+      inPoint: 0,
+      outPoint: 1,
+      cuePoints: [0, 0.25, 0.5, 0.75],
+      textContent: src.kind === 'text' ? 'OSVJ EN VIVO' : undefined,
+      textColor: src.kind === 'text' ? '#ffffff' : undefined,
+      solidColor: src.kind === 'solid' ? src.color : undefined,
+    };
+    layer.clips[target.column] = clip;
+    selectCell(target.layer, target.column);
+    if (launchNow) triggerCell(target.layer, target.column);
+    else showToast(`Fuente «${src.name}» asignada a ${layer.name} · Col ${target.column + 1}`);
+  }
+
+  let seekNonceCounter = 1;
+  function jumpToCuePoint(clip: ClipDto, frac: number) {
+    seekNonceCounter += 1;
+    clip.seekRequest = { frac, nonce: seekNonceCounter };
+    // Si este clip está activo en alguna capa, actualiza también liveClips para disparar el seek inmediato
+    for (const [liKey, entry] of Object.entries(liveClips)) {
+      if (entry && entry.clip === clip) {
+        liveClips = { ...liveClips, [Number(liKey)]: { ...entry, clip } };
+      }
+    }
+  }
+
+  let pianoActiveCell: { layer: number; column: number } | null = null;
+  function onCellPointerDown(layerIndex: number, columnIndex: number) {
+    const clip = project?.layers[layerIndex]?.clips?.[columnIndex];
+    if (!clip || clip.triggerMode !== 'piano') return;
+    pianoActiveCell = { layer: layerIndex, column: columnIndex };
+    executeCellNow(layerIndex, columnIndex);
+  }
+  function onCellPointerUp(layerIndex: number, columnIndex: number) {
+    if (pianoActiveCell && pianoActiveCell.layer === layerIndex && pianoActiveCell.column === columnIndex) {
+      pianoActiveCell = null;
+      clearLayer(layerIndex);
+    }
+  }
   let theme = $state<ThemeId>(loadSavedTheme());
   let monitorsHeight = $state<number>(loadSavedNumber('osvj.monitorsHeight', 185, 105, 440));
   let previewWidth = $state<number>(loadSavedNumber('osvj.previewWidth', 240, 140, 520));
@@ -320,6 +781,87 @@
   let outputFullscreen = $state<boolean>(false);
   let outputMenuOpen = $state<boolean>(false);
   let contextMenu = $state<ContextMenuState | null>(null);
+  let libraryContextMenu = $state<{ x: number; y: number; item: MediaItemDto } | null>(null);
+  let editingProjectName = $state(false);
+  let layoutLocked = $state<boolean>(
+    typeof localStorage !== 'undefined' && localStorage.getItem('osvj.layoutLocked') === '1',
+  );
+  type MonitorSlot = 'live' | 'outputs' | 'preview';
+  type DockSlot = 'left' | 'center' | 'right';
+  function loadOrder<T extends string>(key: string, fallback: T[]): T[] {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as T[];
+        if (Array.isArray(parsed) && parsed.length === fallback.length && fallback.every((k) => parsed.includes(k))) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [...fallback];
+  }
+  let monitorOrder = $state<MonitorSlot[]>(loadOrder<MonitorSlot>('osvj.monitorOrder', ['live', 'outputs', 'preview']));
+  let dockOrder = $state<DockSlot[]>(loadOrder<DockSlot>('osvj.dockOrder', ['left', 'center', 'right']));
+  let draggingMonitor = $state<MonitorSlot | null>(null);
+  let draggingDock = $state<DockSlot | null>(null);
+
+  function toggleLayoutLock() {
+    layoutLocked = !layoutLocked;
+    try {
+      localStorage.setItem('osvj.layoutLocked', layoutLocked ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    showToast(layoutLocked ? 'Diseño bloqueado (protegido para En Vivo)' : 'Diseño desbloqueado: arrastra monitores o bloques para reordenar');
+  }
+
+  function swapMonitorOrder(from: MonitorSlot, to: MonitorSlot) {
+    if (layoutLocked || from === to) return;
+    const next = [...monitorOrder];
+    const i = next.indexOf(from);
+    const j = next.indexOf(to);
+    if (i >= 0 && j >= 0) {
+      [next[i], next[j]] = [next[j], next[i]];
+      monitorOrder = next;
+      try { localStorage.setItem('osvj.monitorOrder', JSON.stringify(next)); } catch {}
+    }
+  }
+
+  function swapDockOrder(from: DockSlot, to: DockSlot) {
+    if (layoutLocked || from === to) return;
+    const next = [...dockOrder];
+    const i = next.indexOf(from);
+    const j = next.indexOf(to);
+    if (i >= 0 && j >= 0) {
+      [next[i], next[j]] = [next[j], next[i]];
+      dockOrder = next;
+      try { localStorage.setItem('osvj.dockOrder', JSON.stringify(next)); } catch {}
+    }
+  }
+
+  function isMovVideo(item: { name: string; kind: string }): boolean {
+    return item.kind === 'video' && item.name.toLowerCase().endsWith('.mov');
+  }
+
+  function openLibraryContextMenu(event: MouseEvent, item: MediaItemDto) {
+    if (item.is_dir) return;
+    event.preventDefault();
+    event.stopPropagation();
+    contextMenu = null;
+    const menuW = 230;
+    const menuH = 200;
+    const x = Math.min(event.clientX, window.innerWidth - menuW - 12);
+    const y = Math.min(event.clientY, window.innerHeight - menuH - 12);
+    libraryContextMenu = { x: Math.max(8, x), y: Math.max(8, y), item };
+  }
+
+  function convertClipPathNow(path: string) {
+    convertPath = path;
+    convertOutput = null;
+    panel = 'convert';
+  }
   let replacePrompt = $state<{
     item: MediaItemDto;
     layer: number;
@@ -390,6 +932,7 @@
   }
 
   function startLeftResize(event: PointerEvent) {
+    if (layoutLocked) return;
     event.preventDefault();
     resizingSplit = 'v';
     const startX = event.clientX;
@@ -411,6 +954,7 @@
   }
 
   function startRightResize(event: PointerEvent) {
+    if (layoutLocked) return;
     event.preventDefault();
     resizingSplit = 'v';
     const startX = event.clientX;
@@ -436,11 +980,15 @@
     rightWidth = 292;
     monitorsHeight = 185;
     previewWidth = 240;
+    monitorOrder = ['live', 'outputs', 'preview'];
+    dockOrder = ['left', 'center', 'right'];
     try {
       localStorage.removeItem('osvj.leftWidth');
       localStorage.removeItem('osvj.rightWidth');
       localStorage.removeItem('osvj.monitorsHeight');
       localStorage.removeItem('osvj.previewWidth');
+      localStorage.removeItem('osvj.monitorOrder');
+      localStorage.removeItem('osvj.dockOrder');
     } catch {
       // ignore
     }
@@ -450,32 +998,15 @@
   function handleRightClickTarget(event: MouseEvent, layerIndex: number, columnIndex: number | null) {
     event.preventDefault();
     event.stopPropagation();
-    const key = `${layerIndex}:${columnIndex ?? 'layer'}`;
-    const now = performance.now();
-    const isDoubleRight = lastRightClick.key === key && now - lastRightClick.time < 420;
-    lastRightClick = { key, time: isDoubleRight ? 0 : now };
-
-    if (isDoubleRight) {
-      const menuW = 220;
-      const menuH = 260;
-      const x = Math.min(event.clientX, window.innerWidth - menuW - 12);
-      const y = Math.min(event.clientY, window.innerHeight - menuH - 12);
-      contextMenu = { x: Math.max(8, x), y: Math.max(8, y), layer: layerIndex, column: columnIndex };
-      return;
-    }
-
-    // 1 clic derecho: muestra PREVIEW sin borrar nada.
-    contextMenu = null;
+    libraryContextMenu = null;
     if (columnIndex !== null) {
       selectCell(layerIndex, columnIndex);
-      const clip = project?.layers[layerIndex]?.clips?.[columnIndex];
-      if (clip) showToast(`Preview: ${clip.name}`);
-    } else {
-      const activeCol = liveClips[layerIndex]?.column ?? 0;
-      selectCell(layerIndex, activeCol);
-      const clip = project?.layers[layerIndex]?.clips?.[activeCol];
-      if (clip) showToast(`Preview Capa ${layerIndex + 1}: ${clip.name}`);
     }
+    const menuW = 235;
+    const menuH = 310;
+    const x = Math.min(event.clientX, window.innerWidth - menuW - 12);
+    const y = Math.min(event.clientY, window.innerHeight - menuH - 12);
+    contextMenu = { x: Math.max(8, x), y: Math.max(8, y), layer: layerIndex, column: columnIndex };
   }
 
   function removeLayerAt(layerIndex: number) {
@@ -553,6 +1084,7 @@
   }
 
   function startHorizontalResize(event: PointerEvent) {
+    if (layoutLocked) return;
     event.preventDefault();
     resizingSplit = 'h';
     const startY = event.clientY;
@@ -574,6 +1106,7 @@
   }
 
   function startVerticalResize(event: PointerEvent) {
+    if (layoutLocked) return;
     event.preventDefault();
     resizingSplit = 'v';
     const startX = event.clientX;
@@ -692,7 +1225,14 @@
   let convertPath = $state<string | null>(null);
   let convertBusy = $state(false);
   let convertOutput = $state<string | null>(null);
+  let convertFrames = $state(0);
+  let convertTotalFrames = $state(0);
+  let convertPercent = $state(0);
+  let convertFpsSpeed = $state(0);
+  let convertBackend = $state('');
+  let convertDone = $state(false);
   let previewSrc = $state<string | null>(null);
+  let previewDxvInfo = $state<DxvProbeInfo | null>(null);
   let previewKind = $state<string>('none');
   let previewName = $state<string>('Sin selección');
   let previewSubtitle = $state<string>('Elige un medio o una celda de la matriz');
@@ -785,6 +1325,15 @@
     }),
   );
 
+  let folderItems = $derived(filteredItems.filter((item) => item.is_dir));
+  let movVideoItems = $derived(filteredItems.filter((item) => !item.is_dir && isMovVideo(item)));
+  let mp4VideoItems = $derived(
+    filteredItems.filter((item) => !item.is_dir && item.kind === 'video' && !isMovVideo(item)),
+  );
+  let imageItems = $derived(
+    filteredItems.filter((item) => !item.is_dir && item.kind !== 'video'),
+  );
+
   let liveLayers = $derived(
     project
       ? project.layers.map((layer, index) => ({
@@ -810,15 +1359,17 @@
     project
       ? project.layers.map((layer, index) => {
           const live = liveClips[index]?.clip ?? null;
+          const grpMod = effectiveGroupModifier(index);
           return {
             index,
             name: layer.name,
-            opacity: layer.opacity,
-            visible: layer.visible,
+            opacity: layer.opacity * grpMod.opacity,
+            visible: layer.visible && grpMod.visible,
             blend: layer.blend || 'normal',
             crossfade: layer.crossfade || 'Off',
             transform: layer.transform ?? defaultTransform(),
             fx: layerFx[index] ?? defaultFx(),
+            transitionDuration: layer.transitionDuration ?? 0.25,
             clip: live
               ? {
                   name: live.name,
@@ -826,6 +1377,15 @@
                   path: live.path,
                   speed: live.speed ?? 1,
                   loop_play: live.loop_play ?? true,
+                  triggerMode: live.triggerMode ?? 'normal',
+                  playMode: live.playMode ?? (live.loop_play === false ? 'once' : 'loop'),
+                  bpmSync: live.bpmSync ?? false,
+                  inPoint: live.inPoint ?? 0,
+                  outPoint: live.outPoint ?? 1,
+                  seekRequest: live.seekRequest,
+                  textContent: live.textContent,
+                  textColor: live.textColor,
+                  solidColor: live.solidColor,
                 }
               : null,
           };
@@ -965,6 +1525,7 @@
     const payload = {
       type: 'state',
       layers: JSON.parse(JSON.stringify(compositeLayers)),
+      layerGroups: JSON.parse(JSON.stringify(layerGroups)),
       masterOpacity: project.master_opacity,
       crossfader: project.crossfader,
       soloLayer,
@@ -991,6 +1552,8 @@
             })),
           }
         : null,
+      masterFx: { ...masterFx },
+      fftLevel,
     };
     outputChannel?.postMessage(payload);
     void invoke('push_live_output_state', { payload }).catch(() => {});
@@ -1581,6 +2144,13 @@
     if (!project) return;
     // Sincroniza estado y configuración de salida/carta de ajuste hacia la ventana en vivo.
     void compositeLayers;
+    void layerGroups.length;
+    for (const g of layerGroups) {
+      void g.visible;
+      void g.opacity;
+      void g.parentGroupId;
+      void g.layerIndices.length;
+    }
     void project.master_opacity;
     void project.crossfader;
     void project.bpm;
@@ -1588,6 +2158,15 @@
     void playing;
     void blackout;
     void appMode;
+    void masterFx.brightness;
+    void masterFx.contrast;
+    void masterFx.saturation;
+    void masterFx.hue;
+    void masterFx.invert;
+    void masterFx.strobe;
+    void masterFx.fftBand;
+    void masterFx.fftScale;
+    void masterFx.fftBrightness;
     if (activeOutput) {
       void activeOutput.width;
       void activeOutput.height;
@@ -1619,6 +2198,40 @@
     const intervalMs = Math.round(60000 / bpm);
     const beatTimer = setInterval(() => {
       beatIndex = (beatIndex + 1) % 4;
+      totalBeats += 1;
+
+      // Disparo cuantizado al beat / compás (estilo Resolume Arena)
+      if (pendingTrigger) {
+        const due =
+          quantize === 'beat' ||
+          (quantize === 'bar' && beatIndex === 0) ||
+          (quantize === '2bars' && totalBeats % 8 === 0);
+        if (due) {
+          const req = pendingTrigger;
+          pendingTrigger = null;
+          if (req.type === 'column') executeColumnNow(req.column);
+          else executeCellNow(req.layer, req.column);
+        }
+      }
+
+      // Piloto automático sincronizado al BPM
+      if (autopilot !== 'off' && totalBeats % autopilotBeats === 0 && project) {
+        const nonEmptyCols: number[] = [];
+        for (let c = 0; c < project.columns; c += 1) {
+          if (project.layers.some((l) => l.clips[c] !== null)) nonEmptyCols.push(c);
+        }
+        if (nonEmptyCols.length > 0) {
+          let nextCol = nonEmptyCols[0];
+          if (autopilot === 'random') {
+            const choices = nonEmptyCols.length > 1 ? nonEmptyCols.filter((c) => c !== activeColumn) : nonEmptyCols;
+            nextCol = choices[Math.floor(Math.random() * choices.length)];
+          } else if (activeColumn !== null) {
+            const pos = nonEmptyCols.indexOf(activeColumn);
+            nextCol = nonEmptyCols[(pos + 1) % nonEmptyCols.length];
+          }
+          executeColumnNow(nextCol);
+        }
+      }
     }, intervalMs);
     return () => clearInterval(beatTimer);
   });
@@ -1663,6 +2276,15 @@
     previewKind = kind;
     previewSubtitle = subtitle;
     previewSrc = canPreview(kind, path) ? convertFileSrc(path as string) : null;
+    previewDxvInfo = null;
+    if (kind === 'video' && path) {
+      const targetPath = path;
+      void probeDxv(targetPath).then((info) => {
+        if (previewName === name && info?.is_dxv) {
+          previewDxvInfo = info;
+        }
+      });
+    }
   }
 
   function ensureThumbs(items: MediaItemDto[]) {
@@ -1954,7 +2576,7 @@
     }
   }
 
-  function triggerColumn(column: number) {
+  function executeColumnNow(column: number) {
     if (!project) return;
     const next: Record<number, LiveClip> = { ...liveClips };
     let launched = 0;
@@ -1978,7 +2600,16 @@
     showToast(`Columna ${column + 1} lanzada · ${launched} clip(s)`);
   }
 
-  function triggerCell(layerIndex: number, columnIndex: number) {
+  function triggerColumn(column: number) {
+    if (playing && quantize !== 'off') {
+      pendingTrigger = { type: 'column', column };
+      showToast(`Columna ${column + 1} en cola (${quantize})…`);
+      return;
+    }
+    executeColumnNow(column);
+  }
+
+  function executeCellNow(layerIndex: number, columnIndex: number) {
     const clip = project?.layers[layerIndex]?.clips?.[columnIndex];
     if (!clip) {
       selectCell(layerIndex, columnIndex);
@@ -1990,6 +2621,20 @@
     playing = true;
     blackout = false;
     showToast(`Capa ${layerIndex + 1} · «${clip.name}» lanzado`);
+  }
+
+  function triggerCell(layerIndex: number, columnIndex: number) {
+    const clip = project?.layers[layerIndex]?.clips?.[columnIndex];
+    if (!clip) {
+      selectCell(layerIndex, columnIndex);
+      return;
+    }
+    if (playing && quantize !== 'off') {
+      pendingTrigger = { type: 'cell', layer: layerIndex, column: columnIndex };
+      showToast(`«${clip.name}» en cola (${quantize})…`);
+      return;
+    }
+    executeCellNow(layerIndex, columnIndex);
   }
 
   function stopAll() {
@@ -2253,10 +2898,49 @@
     window.addEventListener('contextmenu', onGlobalContextMenu);
     window.addEventListener('keydown', onGlobalKeydown);
 
+    const unsubMidiState = midiEngine.subscribeState((snap) => {
+      midiSnap = snap;
+    });
+    const unsubMidiActions = midiEngine.subscribeActions((action) => {
+      handleStudioMidiAction(action);
+    });
+    void midiEngine.init();
+
+    let unlistenConvert: (() => void) | null = null;
+    void listen<{
+      frames?: number;
+      total_frames?: number;
+      percent?: number;
+      fps_speed?: number;
+      backend?: string;
+      done?: boolean;
+    }>('dxv-convert-progress', (ev) => {
+      if (typeof ev.payload?.frames === 'number') convertFrames = ev.payload.frames;
+      if (typeof ev.payload?.total_frames === 'number') convertTotalFrames = ev.payload.total_frames;
+      if (typeof ev.payload?.percent === 'number') convertPercent = ev.payload.percent;
+      if (typeof ev.payload?.fps_speed === 'number') convertFpsSpeed = ev.payload.fps_speed;
+      if (typeof ev.payload?.backend === 'string') convertBackend = ev.payload.backend;
+      if (ev.payload?.done) {
+        convertDone = true;
+        convertPercent = 100;
+        invalidateDxvCache();
+        if (listing?.dir) {
+          void openDir(listing.dir, true);
+        }
+      }
+    })
+      .then((fn) => {
+        unlistenConvert = fn;
+      })
+      .catch(() => {});
+
     return () => {
       clearInterval(timer);
       window.removeEventListener('contextmenu', onGlobalContextMenu);
       window.removeEventListener('keydown', onGlobalKeydown);
+      unsubMidiState();
+      unsubMidiActions();
+      unlistenConvert?.();
       outputChannel?.close();
       outputChannel = null;
     };
@@ -2308,6 +2992,7 @@
         if (data.project.layers[0]?.clips?.[0]) {
           selectCell(0, 0);
         }
+        ensureDecksInitialized();
         await runPreload();
         setTimeout(() => {
           void checkForUpdates(false);
@@ -2390,6 +3075,14 @@
 
         <div class="title-actions">
           <button
+            class="pill ghost"
+            class:active={layoutLocked}
+            onclick={toggleLayoutLock}
+            title={layoutLocked ? 'Diseño bloqueado para evitar mover paneles en vivo (clic para desbloquear)' : 'Diseño desbloqueado: arrastra monitores y bloques para reorganizar (clic para bloquear)'}
+          >
+            {layoutLocked ? '🔒 Bloqueado' : '🔓 Diseño'}
+          </button>
+          <button
             class="pill ghost theme-btn"
             onclick={cycleTheme}
             title={`Cambiar tema (actual: ${THEMES.find((t) => t.id === theme)?.name ?? theme})`}
@@ -2402,7 +3095,22 @@
             <button class:active={$language === 'en'} aria-pressed={$language === 'en'} onclick={() => setLanguage('en')}>EN</button>
           </div>
           {#if project}
-            <span class="chip purple"><span class="dot"></span> {project.name}</span>
+            {#if editingProjectName}
+              <input
+                class="project-name-edit"
+                bind:value={project.name}
+                onblur={() => { editingProjectName = false; if (!project!.name.trim()) project!.name = 'Mi Show'; }}
+                onkeydown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') editingProjectName = false; }}
+              />
+            {:else}
+              <button
+                class="chip purple project-name-chip"
+                onclick={() => (editingProjectName = true)}
+                title="Nombre del proyecto actual (clic para renombrar)"
+              >
+                <span class="dot"></span> {project.name === 'Demo' ? 'Mi Show' : project.name}
+              </button>
+            {/if}
           {/if}
           {#if boot}
             <span class="chip" class:green={boot.ffmpeg_available}>{boot.ffmpeg_available ? 'ffmpeg listo' : 'sin ffmpeg'}</span>
@@ -2489,25 +3197,78 @@
       {:else}
         <div
           class="studio"
-          style={`grid-template-columns: clamp(170px, ${leftWidth}px, 24vw) 8px minmax(0, 1fr) 8px clamp(200px, ${rightWidth}px, 26vw);`}
+          class:layout-locked={layoutLocked}
+          style={`grid-template-columns: ${dockOrder
+            .map((slot) =>
+              slot === 'left'
+                ? `clamp(170px, ${leftWidth}px, 24vw)`
+                : slot === 'right'
+                  ? `clamp(200px, ${rightWidth}px, 26vw)`
+                  : 'minmax(0, 1fr)',
+            )
+            .join(' 8px ')};`}
         >
           <!-- ================= Biblioteca ================= -->
-          <aside class="studio-left panel">
-            <div class="studio-panel-head">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <aside
+            class="studio-left panel"
+            style={`order:${dockOrder.indexOf('left') * 2};`}
+            ondragover={(e) => { if (!layoutLocked && draggingDock) e.preventDefault(); }}
+            ondrop={() => { if (draggingDock) { swapDockOrder(draggingDock, 'left'); draggingDock = null; } }}
+          >
+            <div
+              class="studio-panel-head"
+              class:dock-draggable={!layoutLocked}
+              draggable={!layoutLocked}
+              ondragstart={() => (draggingDock = 'left')}
+              ondragend={() => (draggingDock = null)}
+              title={layoutLocked ? '' : 'Arrastra sobre otro bloque para reorganizar la pantalla'}
+            >
               <div>
-                <strong>Medios</strong>
-                <small>{listing?.items.length ?? 0} elementos</small>
+                <strong>{libraryTab === 'files' ? 'Medios' : 'Fuentes'}</strong>
+                <small>{libraryTab === 'files' ? `${listing?.items.length ?? 0} elementos` : `${BUILTIN_SOURCES.length} generadores`}</small>
               </div>
               <div class="actions-row">
-                <button class="mini-btn" onclick={() => openDir(listing?.dir ?? null)} title="Actualizar">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons.refresh}</svg>
-                </button>
-                <button class="mini-btn" onclick={pickFolder} title="Abrir carpeta">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons.folder}</svg>
-                </button>
+                <button class="mini-pill" class:active={libraryTab === 'files'} onclick={() => (libraryTab = 'files')}>Archivos</button>
+                <button class="mini-pill" class:active={libraryTab === 'sources'} onclick={() => (libraryTab = 'sources')}>Fuentes</button>
+                {#if libraryTab === 'files'}
+                  <button class="mini-btn" onclick={() => openDir(listing?.dir ?? null)} title="Actualizar">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons.refresh}</svg>
+                  </button>
+                  <button class="mini-btn" onclick={pickFolder} title="Abrir carpeta">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons.folder}</svg>
+                  </button>
+                {/if}
               </div>
             </div>
 
+            {#if libraryTab === 'sources'}
+              <div class="library-scroll">
+                <button
+                  class="btn-primary small"
+                  style="width:100%; margin-bottom:8px;"
+                  onclick={() => (liveInputsModalOpen = true)}
+                >
+                  + Capturadoras · NDI · RTMP · Móvil
+                </button>
+                <div class="sources-grid">
+                  {#each BUILTIN_SOURCES as src (src.id)}
+                    <button
+                      class="source-card"
+                      onclick={() => assignBuiltinSource(src, false)}
+                      ondblclick={() => assignBuiltinSource(src, true)}
+                      title={`${src.name} · Clic: asignar a celda activa · Doble clic: asignar y lanzar`}
+                    >
+                      <span class="source-swatch" style={`background:${src.color};`}></span>
+                      <div class="source-meta">
+                        <b>{src.name}</b>
+                        <small>{src.subtitle}</small>
+                      </div>
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {:else}
             <div class="quick-row compact">
               {#if listing?.parent}
                 <button class="quick-chip" onclick={() => openDir(listing?.parent)}>
@@ -2544,48 +3305,133 @@
                   <span>Abre otra carpeta.</span>
                 </div>
               {:else}
-                <div class="library-grid">
-                  {#each filteredItems as item, index (item.path)}
-                    <button
-                      class="lib-card"
-                      class:selected={selectedItem?.path === item.path}
-                      style={`animation-delay: ${Math.min(index, 16) * 18}ms`}
-                      onpointerdown={(e) => startLibraryPointerDrag(e, item)}
-                      onclick={() => { if (!suppressNextCardClick) activateItem(item); }}
-                      ondblclick={() => { if (item.is_dir) activateItem(item); else { activateItem(item); assignSelectedToCell(); } }}
-                      title={item.is_dir ? item.name : `${item.name} · Arrastra a una celda o doble clic`}
-                    >
-                      <div class="lib-thumb">
-                        {#if item.is_dir}
-                          <span class="folder-glyph small"></span>
-                        {:else if thumbs[item.path]}
-                          <img src={thumbs[item.path]} alt="" />
-                        {:else}
-                          <span class="lib-kind">{kindLabel(item.kind)}</span>
-                        {/if}
-                        {#if !item.is_dir && thumbs[item.path]}
+                {#if folderItems.length > 0}
+                  <div class="lib-group-head">Carpetas ({folderItems.length})</div>
+                  <div class="library-grid">
+                    {#each folderItems as item, index (item.path)}
+                      <button
+                        class="lib-card"
+                        class:selected={selectedItem?.path === item.path}
+                        style={`animation-delay: ${Math.min(index, 12) * 14}ms`}
+                        onclick={() => activateItem(item)}
+                        title={item.name}
+                      >
+                        <div class="lib-thumb"><span class="folder-glyph small"></span></div>
+                        <div class="lib-name">{item.name}</div>
+                        <div class="lib-sub">Carpeta</div>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
+                {#if movVideoItems.length > 0}
+                  <div class="lib-group-head lossless">MOV / DXV3 sin pérdidas ({movVideoItems.length})</div>
+                  <div class="library-grid">
+                    {#each movVideoItems as item, index (item.path)}
+                      <button
+                        class="lib-card"
+                        class:selected={selectedItem?.path === item.path}
+                        style={`animation-delay: ${Math.min(index, 12) * 14}ms`}
+                        onpointerdown={(e) => startLibraryPointerDrag(e, item)}
+                        onclick={() => { if (!suppressNextCardClick) activateItem(item); }}
+                        ondblclick={() => { activateItem(item); assignSelectedToCell(); }}
+                        oncontextmenu={(e) => openLibraryContextMenu(e, item)}
+                        title={`${item.name} · Arrastra a una celda · Clic derecho: opciones`}
+                      >
+                        <div class="lib-thumb">
+                          {#if thumbs[item.path]}
+                            <img src={thumbs[item.path]} alt="" />
+                          {:else}
+                            <span class="lib-kind">MOV</span>
+                          {/if}
+                          <span class="kind-badge dxv">MOV</span>
+                        </div>
+                        <div class="lib-name">{item.name}</div>
+                        <div class="lib-sub">{formatSize(item.size) || 'MOV'}</div>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
+                {#if mp4VideoItems.length > 0}
+                  <div class="lib-group-head mp4">MP4 / Otros vídeos ({mp4VideoItems.length})</div>
+                  <div class="library-grid">
+                    {#each mp4VideoItems as item, index (item.path)}
+                      <button
+                        class="lib-card"
+                        class:selected={selectedItem?.path === item.path}
+                        style={`animation-delay: ${Math.min(index, 12) * 14}ms`}
+                        onpointerdown={(e) => startLibraryPointerDrag(e, item)}
+                        onclick={() => { if (!suppressNextCardClick) activateItem(item); }}
+                        ondblclick={() => { activateItem(item); assignSelectedToCell(); }}
+                        oncontextmenu={(e) => openLibraryContextMenu(e, item)}
+                        title={`${item.name} · Arrastra a una celda · Clic derecho: convertir a DXV3 o enviar`}
+                      >
+                        <div class="lib-thumb">
+                          {#if thumbs[item.path]}
+                            <img src={thumbs[item.path]} alt="" />
+                          {:else}
+                            <span class="lib-kind">{kindLabel(item.kind)}</span>
+                          {/if}
+                          <span class="kind-badge">MP4</span>
+                        </div>
+                        <div class="lib-name">{item.name}</div>
+                        <div class="lib-sub">{formatSize(item.size) || kindLabel(item.kind)}</div>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
+                {#if imageItems.length > 0}
+                  <div class="lib-group-head">Imágenes ({imageItems.length})</div>
+                  <div class="library-grid">
+                    {#each imageItems as item, index (item.path)}
+                      <button
+                        class="lib-card"
+                        class:selected={selectedItem?.path === item.path}
+                        style={`animation-delay: ${Math.min(index, 12) * 14}ms`}
+                        onpointerdown={(e) => startLibraryPointerDrag(e, item)}
+                        onclick={() => { if (!suppressNextCardClick) activateItem(item); }}
+                        ondblclick={() => { activateItem(item); assignSelectedToCell(); }}
+                        oncontextmenu={(e) => openLibraryContextMenu(e, item)}
+                        title={`${item.name} · Arrastra a una celda · Clic derecho: opciones`}
+                      >
+                        <div class="lib-thumb">
+                          {#if thumbs[item.path]}
+                            <img src={thumbs[item.path]} alt="" />
+                          {:else}
+                            <span class="lib-kind">{kindLabel(item.kind)}</span>
+                          {/if}
                           <span class="kind-badge">{kindLabel(item.kind)}</span>
-                        {/if}
-                      </div>
-                      <div class="lib-name">{item.name}</div>
-                      <div class="lib-sub">{item.is_dir ? 'Carpeta' : formatSize(item.size) || kindLabel(item.kind)}</div>
-                    </button>
-                  {/each}
-                </div>
+                        </div>
+                        <div class="lib-name">{item.name}</div>
+                        <div class="lib-sub">{formatSize(item.size) || kindLabel(item.kind)}</div>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             </div>
+            {/if}
           </aside>
 
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="splitter-v studio-split"
+            style="order:1;"
             onpointerdown={startLeftResize}
-            ondblclick={() => (leftWidth = 268)}
-            title="Arrastra para redimensionar la biblioteca (doble clic reinicia)"
+            ondblclick={() => { if (!layoutLocked) leftWidth = 268; }}
+            title={layoutLocked ? 'Diseño bloqueado' : 'Arrastra para redimensionar la biblioteca (doble clic reinicia)'}
           ><span></span></div>
 
           <!-- ================= Centro: transporte + monitores + matriz ================= -->
-          <section class="studio-center">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <section
+            class="studio-center"
+            style={`order:${dockOrder.indexOf('center') * 2};`}
+            ondragover={(e) => { if (!layoutLocked && draggingDock) e.preventDefault(); }}
+            ondrop={() => { if (draggingDock) { swapDockOrder(draggingDock, 'center'); draggingDock = null; } }}
+          >
             {#if project}
               <div class="panel transport-bar">
                 <button class="btn-primary play-btn" onclick={togglePlay} title="Reproducir / Pausa (Espacio)">
@@ -2614,6 +3460,17 @@
                     {/each}
                   </span>
                 </div>
+                <select class="map-select compact" bind:value={quantize} title="Cuantización al beat / compás (estilo Resolume Arena)">
+                  <option value="off">Q: Off</option>
+                  <option value="beat">Q: 1 Beat</option>
+                  <option value="bar">Q: 1 Compás</option>
+                  <option value="2bars">Q: 2 Compases</option>
+                </select>
+                <select class="map-select compact" bind:value={autopilot} title="Piloto automático de columnas al BPM">
+                  <option value="off">Auto: Off</option>
+                  <option value="forward">Auto: →</option>
+                  <option value="random">Auto: 🔀</option>
+                </select>
                 <div class="field grow">
                   <span>Maestro</span>
                   <input type="range" min="0" max="1" step="0.01" bind:value={project.master_opacity} style="flex:1" />
@@ -2625,6 +3482,36 @@
                   <button class="mini-pill xf-snap" class:active={project.crossfader >= 0.95} onclick={() => (project!.crossfader = 1)} title="Ir a Bus B">B</button>
                 </div>
                 <button
+                  class="mini-pill"
+                  onclick={() => (liveInputsModalOpen = true)}
+                  title="Entradas de vídeo en vivo: Capturadoras USB/HDMI, NDI, RTMP y Cámara Móvil"
+                >
+                  Entradas
+                </button>
+                <button
+                  class="mini-pill midi-pill"
+                  class:active={midiSnap.connected}
+                  class:pulse={midiPulse}
+                  onclick={() => { midiModalOpen = true; void midiEngine.init(); }}
+                  title={midiSnap.connected ? `MIDI conectado (${midiSnap.inputs.length}) · Clic para configurar Akai / Launchpad / MIDI Learn` : 'Conectar controlador MIDI (Akai / Launchpad / MIDI Learn)'}
+                >
+                  <span class="dot" class:green={midiSnap.connected}></span>
+                  MIDI
+                </button>
+                <button
+                  class="mini-pill fft-btn"
+                  class:active={fftEnabled}
+                  onclick={() => void toggleAudioFft()}
+                  title="Audio-Reactivo FFT (Micrófono / Línea) estilo Resolume Arena"
+                >
+                  FFT
+                  <span class="fft-bars" aria-hidden="true">
+                    <i style={`height:${Math.max(15, Math.round(fftBands.low * 100))}%`}></i>
+                    <i style={`height:${Math.max(15, Math.round(fftBands.mid * 100))}%`}></i>
+                    <i style={`height:${Math.max(15, Math.round(fftBands.high * 100))}%`}></i>
+                  </span>
+                </button>
+                <button
                   class="pill"
                   class:output-live={outputWindowOpen}
                   onclick={() => { outputMenuOpen = !outputMenuOpen; if (outputMenuOpen) void refreshMonitors(); }}
@@ -2635,7 +3522,17 @@
               </div>
 
               <div class="monitors-row" style={`height: clamp(120px, ${monitorsHeight}px, 42vh);`}>
-                <div class="panel monitor-panel">
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div
+                  class="panel monitor-panel"
+                  class:dock-draggable={!layoutLocked}
+                  style={`order:${monitorOrder.indexOf('live')};`}
+                  draggable={!layoutLocked}
+                  ondragstart={() => (draggingMonitor = 'live')}
+                  ondragend={() => (draggingMonitor = null)}
+                  ondragover={(e) => { if (!layoutLocked && draggingMonitor) e.preventDefault(); }}
+                  ondrop={() => { if (draggingMonitor) { swapMonitorOrder(draggingMonitor, 'live'); draggingMonitor = null; } }}
+                >
                   <div class="monitor-frame">
                     <div class="monitor ratio-16-9">
                       <LiveComposite
@@ -2646,6 +3543,8 @@
                         playing={playing && appMode === 'studio'}
                         {blackout}
                         bpm={project.bpm}
+                        {masterFx}
+                        {fftLevel}
                       />
                       <span class="monitor-label">
                         EN VIVO{activeColumn != null ? ` · COL ${activeColumn + 1}` : ''}{soloLayer !== null ? ` · SOLO C${soloLayer + 1}` : ''}
@@ -2666,13 +3565,88 @@
                   class="splitter-v"
                   onpointerdown={startVerticalResize}
                   ondblclick={() => (previewWidth = 240)}
-                  title="Arrastra para cambiar el tamaño entre EN VIVO y PREVIEW (doble clic reinicia)"
+                  title="Arrastra para cambiar el tamaño entre monitores (doble clic reinicia)"
                 ><span></span></div>
 
-                <div class="panel monitor-panel preview-side" style={`flex: 0 1 clamp(160px, ${previewWidth}px, 42%);`}>
+                {#if showOutputsMonitor && project.outputs.length > 0}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="panel monitor-panel outputs-monitor-panel"
+                    class:dock-draggable={!layoutLocked}
+                    style={`order:${monitorOrder.indexOf('outputs')};`}
+                    draggable={!layoutLocked}
+                    ondragstart={() => (draggingMonitor = 'outputs')}
+                    ondragend={() => (draggingMonitor = null)}
+                    ondragover={(e) => { if (!layoutLocked && draggingMonitor) e.preventDefault(); }}
+                    ondrop={() => { if (draggingMonitor) { swapMonitorOrder(draggingMonitor, 'outputs'); draggingMonitor = null; } }}
+                  >
+                    <div
+                      class="outputs-monitor-grid"
+                      style={`grid-template-columns: repeat(${Math.min(project.outputs.length, 2)}, minmax(0, 1fr));`}
+                    >
+                      {#each project.outputs as out, oi (oi)}
+                        <!-- svelte-ignore a11y_no_static_element_interactions -->
+                        <div
+                          class="output-mini-tile"
+                          class:active={project.selected_output === oi}
+                          onclick={() => selectOutput(oi)}
+                          ondblclick={() => { selectOutput(oi); panel = 'mapping'; }}
+                          title={`${out.name} (${out.width}×${out.height}) · Clic: seleccionar · Doble clic: abrir Mapeo`}
+                        >
+                          <div class="monitor-frame">
+                            <div class="monitor ratio-16-9">
+                              <MappedOutputCanvas
+                                layers={compositeLayers}
+                                {layerGroups}
+                                outputConfig={out}
+                                masterOpacity={project.master_opacity}
+                                crossfader={project.crossfader}
+                                {soloLayer}
+                                playing={playing && appMode === 'studio'}
+                                {blackout}
+                                bpm={project.bpm}
+                                {masterFx}
+                                {fftLevel}
+                                isOutputWindow={false}
+                              />
+                              <span class="monitor-label">
+                                {out.name || `Salida ${oi + 1}`} · {out.slices.filter((s) => s.enabled).length}c
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      {/each}
+                    </div>
+                    <div class="monitor-caption">
+                      <span>SALIDAS EN VIVO ({project.outputs.length})</span>
+                      <button class="mini-pill" onclick={() => (panel = 'mapping')}>Mapeo</button>
+                    </div>
+                  </div>
+                {/if}
+
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div
+                  class="panel monitor-panel preview-side"
+                  class:dock-draggable={!layoutLocked}
+                  style={`order:${monitorOrder.indexOf('preview')}; flex: 0 1 clamp(150px, ${previewWidth}px, 34%);`}
+                  draggable={!layoutLocked}
+                  ondragstart={() => (draggingMonitor = 'preview')}
+                  ondragend={() => (draggingMonitor = null)}
+                  ondragover={(e) => { if (!layoutLocked && draggingMonitor) e.preventDefault(); }}
+                  ondrop={() => { if (draggingMonitor) { swapMonitorOrder(draggingMonitor, 'preview'); draggingMonitor = null; } }}
+                >
                   <div class="monitor-frame">
                     <div class="monitor ratio-16-9">
-                      {#if previewSrc && previewKind === 'video'}
+                      {#if previewDxvInfo?.is_dxv}
+                        {#key previewDxvInfo.resolved_path}
+                          <DxvGpuCanvas
+                            info={previewDxvInfo}
+                            layerIndex={-1}
+                            playing={appMode === 'studio' && panel === null}
+                            speed={1}
+                          />
+                        {/key}
+                      {:else if previewSrc && previewKind === 'video'}
                         {#key previewSrc}
                           <video
                             src={previewSrc}
@@ -2710,17 +3684,87 @@
 
               <div class="panel matrix-panel" class:os-drop-active={osDragActive}>
                 <div class="matrix-toolbar">
-                  <div class="matrix-title">
+                  <div
+                    class="matrix-title"
+                    class:dock-draggable={!layoutLocked}
+                    draggable={!layoutLocked}
+                    ondragstart={() => (draggingDock = 'center')}
+                    ondragend={() => (draggingDock = null)}
+                  >
                     <strong>Lanzador de clips</strong>
-                    <small>Arrastra vídeos/imágenes a cualquier celda · Clic derecho: Preview · Doble clic derecho: Opciones</small>
+                    <small>Doble clic en imagen: LIVE · Clic en nombre: PREVIEW · Clic derecho: menú completo</small>
                   </div>
                   <div class="actions-row">
+                    <button class="pill ghost" onclick={addLayerGroup} title="Crear un nuevo grupo de capas">+ Grupo</button>
                     <button class="pill ghost" onclick={addLayer} title="Añadir nueva capa">+ Capa</button>
                     <button class="pill ghost" onclick={stopAll} title="Quitar todos los clips activos">Quitar todo</button>
                     <button class="pill ghost" onclick={() => (panel = 'convert')}>Convertir clip</button>
                     <button class="pill" onclick={persistProject}>Guardar</button>
                   </div>
                 </div>
+
+                {#if layerGroups.length > 0}
+                  <div class="groups-strip">
+                    {#each layerGroups as grp (grp.id)}
+                      <div class="group-card" style={`--grp-color:${grp.color};`}>
+                        <div class="group-card-head">
+                          <span class="group-dot"></span>
+                          <input
+                            class="group-name-input"
+                            bind:value={grp.name}
+                            oninput={persistLayerGroups}
+                            title="Nombre del grupo"
+                          />
+                          <button class="layer-mini-btn eject" onclick={() => ejectGroupLayers(grp.id)} title="Expulsar todas las capas del grupo (X)">X</button>
+                          <button
+                            class="layer-mini-btn"
+                            class:off={!grp.visible}
+                            onclick={() => { grp.visible = !grp.visible; persistLayerGroups(); }}
+                            title="Bypass / Blackout de grupo (B)"
+                          >B</button>
+                          <button class="mini-btn danger" onclick={() => removeLayerGroup(grp.id)} title="Eliminar grupo">×</button>
+                        </div>
+                        <div class="group-card-body">
+                          <div class="group-layer-pills">
+                            {#each project.layers as _, li (li)}
+                              <button
+                                class="grp-layer-chip"
+                                class:in={grp.layerIndices.includes(li)}
+                                onclick={() => toggleLayerInGroup(grp.id, li)}
+                                title={`Incluir/quitar Capa ${li + 1} en ${grp.name}`}
+                              >C{li + 1}</button>
+                            {/each}
+                          </div>
+                          <div class="group-controls-row">
+                            <input
+                              type="range"
+                              min="0"
+                              max="1"
+                              step="0.01"
+                              bind:value={grp.opacity}
+                              oninput={persistLayerGroups}
+                              title={`Opacidad del grupo ${Math.round(grp.opacity * 100)}%`}
+                            />
+                            <select
+                              class="blend-select"
+                              value={grp.parentGroupId ?? ''}
+                              onchange={(e) => {
+                                const val = (e.currentTarget as HTMLSelectElement).value;
+                                setGroupParent(grp.id, val || null);
+                              }}
+                              title="Asignar este grupo dentro de otro grupo de capas"
+                            >
+                              <option value="">Sin grupo padre</option>
+                              {#each layerGroups.filter((other) => other.id !== grp.id) as other (other.id)}
+                                <option value={other.id}>En: {other.name}</option>
+                              {/each}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
                 <div class="matrix-wrap">
                   <div class="matrix">
                     <div class="matrix-head">
@@ -2746,7 +3790,12 @@
                           aria-label={layer.name}
                         >
                           <div class="layer-head-top">
-                            <span class="layer-title" title={`${layer.name} · Doble clic derecho: opciones`}>{layer.name}</span>
+                            <span class="layer-title" title={`${layer.name} · Doble clic derecho: opciones`}>
+                              {layer.name}
+                              {#each groupsForLayer(layerIndex) as g (g.id)}
+                                <span class="layer-grp-dot" style={`background:${g.color}`} title={`En grupo: ${g.name}`}></span>
+                              {/each}
+                            </span>
                             <div class="layer-ctrl-btns">
                               <button
                                 class="layer-mini-btn eject"
@@ -2799,7 +3848,8 @@
                           <input type="range" min="0" max="1" step="0.01" bind:value={layer.opacity} title={`Opacidad ${Math.round(layer.opacity * 100)}%`} />
                         </div>
                         {#each layer.clips as clip, columnIndex (columnIndex)}
-                          <button
+                          <!-- svelte-ignore a11y_no_static_element_interactions -->
+                          <div
                             class="cell"
                             data-layer={layerIndex}
                             data-col={columnIndex}
@@ -2810,24 +3860,56 @@
                             class:drop-over={dropTargetCell?.layer === layerIndex && dropTargetCell?.column === columnIndex}
                             onclick={() => selectCell(layerIndex, columnIndex)}
                             ondblclick={() => triggerCell(layerIndex, columnIndex)}
+                            onpointerdown={() => onCellPointerDown(layerIndex, columnIndex)}
+                            onpointerup={() => onCellPointerUp(layerIndex, columnIndex)}
+                            onpointerleave={() => onCellPointerUp(layerIndex, columnIndex)}
                             oncontextmenu={(e) => handleRightClickTarget(e, layerIndex, columnIndex)}
-                            title={clip ? `${clip.name} · Doble clic: lanzar · Clic derecho: preview · Doble clic derecho: menú` : 'Celda vacía · Arrastra un medio aquí'}
+                            title={clip ? `${clip.name} · Doble clic en imagen: EN VIVO · Clic en nombre: PREVIEW · Clic derecho: menú` : 'Celda vacía · Arrastra un medio aquí'}
                           >
                             {#if clip}
                               {#if clip.path && thumbs[clip.path]}
-                                <img src={thumbs[clip.path]} alt="" />
+                                <img src={thumbs[clip.path]} alt="" draggable="false" />
                               {/if}
-                              <span class="cell-kind">{kindLabel(clip.kind)}</span>
-                              <span class="cell-label">{clip.name}</span>
+                              <span class="cell-kind">{isMovVideo(clip) ? 'DXV/MOV' : kindLabel(clip.kind)}</span>
+                              <button
+                                type="button"
+                                class="cell-name-btn"
+                                onclick={(e) => {
+                                  e.stopPropagation();
+                                  selectCell(layerIndex, columnIndex);
+                                  showToast(`Preview: ${clip.name}`);
+                                }}
+                                ondblclick={(e) => e.stopPropagation()}
+                                title={`Clic para ver «${clip.name}» en PREVIEW`}
+                              >
+                                {clip.name}
+                              </button>
                             {:else}
                               <span>+</span>
                             {/if}
-                          </button>
+                          </div>
                         {/each}
                       </div>
                     {/each}
                   </div>
                 </div>
+                {#if decks.length > 0}
+                  <div class="decks-bar">
+                    {#each decks as deck, di (deck.id)}
+                      <button
+                        class="deck-tab"
+                        class:active={activeDeckIndex === di}
+                        onclick={() => switchDeck(di)}
+                      >
+                        {deck.name}
+                      </button>
+                    {/each}
+                    <button class="deck-tab add" onclick={addDeck} title="Añadir nuevo Deck de clips">+ Deck</button>
+                    {#if pendingTrigger}
+                      <span class="chip purple" style="margin-left:auto;">En cola ({quantize})…</span>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             {/if}
           </section>
@@ -2835,15 +3917,29 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="splitter-v studio-split"
+            style="order:3;"
             onpointerdown={startRightResize}
-            ondblclick={() => (rightWidth = 292)}
-            title="Arrastra para redimensionar el inspector y efectos (doble clic reinicia)"
+            ondblclick={() => { if (!layoutLocked) rightWidth = 292; }}
+            title={layoutLocked ? 'Diseño bloqueado' : 'Arrastra para redimensionar el inspector y efectos (doble clic reinicia)'}
           ><span></span></div>
 
           <!-- ================= Derecha: ahora sonando + inspector + efectos ================= -->
-          <aside class="studio-right">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <aside
+            class="studio-right"
+            style={`order:${dockOrder.indexOf('right') * 2};`}
+            ondragover={(e) => { if (!layoutLocked && draggingDock) e.preventDefault(); }}
+            ondrop={() => { if (draggingDock) { swapDockOrder(draggingDock, 'right'); draggingDock = null; } }}
+          >
             <div class="panel">
-              <div class="panel-title">
+              <div
+                class="panel-title"
+                class:dock-draggable={!layoutLocked}
+                draggable={!layoutLocked}
+                ondragstart={() => (draggingDock = 'right')}
+                ondragend={() => (draggingDock = null)}
+                title={layoutLocked ? '' : 'Arrastra sobre otro bloque para reorganizar la pantalla'}
+              >
                 <span>Ahora sonando</span>
                 {#if liveCount > 0}
                   <span class="chip green"><span class="dot"></span> {liveCount} activo(s)</span>
@@ -2878,7 +3974,8 @@
                 <div class="inspector-tabs">
                   <button class:active={inspectorTab === 'clip'} onclick={() => (inspectorTab = 'clip')}>Clip</button>
                   <button class:active={inspectorTab === 'layer'} onclick={() => (inspectorTab = 'layer')}>Capa</button>
-                  <button class:active={inspectorTab === 'fx'} onclick={() => (inspectorTab = 'fx')}>Efectos</button>
+                  <button class:active={inspectorTab === 'fx'} onclick={() => (inspectorTab = 'fx')}>FX</button>
+                  <button class:active={inspectorTab === 'comp'} onclick={() => (inspectorTab = 'comp')}>Comp</button>
                 </div>
               </div>
               {#if inspectorTab === 'clip'}
@@ -2894,10 +3991,104 @@
                       <input type="range" min="0.25" max="4" step="0.05" bind:value={activeCellClip.speed} />
                       <b>{(activeCellClip.speed ?? 1).toFixed(2)}×</b>
                     </div>
+                    <div class="fx-toggle-row">
+                      <select
+                        class="blend-select"
+                        value={activeCellClip.triggerMode ?? 'normal'}
+                        onchange={(e) => { activeCellClip!.triggerMode = (e.currentTarget as HTMLSelectElement).value as 'normal' | 'piano'; }}
+                        title="Estilo de disparo del clip"
+                      >
+                        <option value="normal">Disparo: Normal</option>
+                        <option value="piano">Disparo: Piano (Hold)</option>
+                      </select>
+                      <select
+                        class="blend-select"
+                        value={activeCellClip.playMode ?? (activeCellClip.loop_play ? 'loop' : 'once')}
+                        onchange={(e) => {
+                          const val = (e.currentTarget as HTMLSelectElement).value as 'loop' | 'once' | 'bounce';
+                          activeCellClip!.playMode = val;
+                          activeCellClip!.loop_play = val !== 'once';
+                        }}
+                        title="Modo de reproducción"
+                      >
+                        <option value="loop">Loop</option>
+                        <option value="once">Una vez</option>
+                        <option value="bounce">Ping-Pong</option>
+                      </select>
+                    </div>
                     <label class="map-check compact">
-                      <input type="checkbox" bind:checked={activeCellClip.loop_play} />
-                      Repetir en bucle (Loop)
+                      <input
+                        type="checkbox"
+                        checked={activeCellClip.bpmSync ?? false}
+                        onchange={(e) => { activeCellClip!.bpmSync = (e.currentTarget as HTMLInputElement).checked; }}
+                      />
+                      Sincronizar velocidad al BPM ({project?.bpm ?? 120})
                     </label>
+                    {#if activeCellClip.kind === 'video'}
+                      <div class="arena-slider-row">
+                        <span>In</span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="0.9"
+                          step="0.02"
+                          value={activeCellClip.inPoint ?? 0}
+                          oninput={(e) => { activeCellClip!.inPoint = Number((e.currentTarget as HTMLInputElement).value); }}
+                        />
+                        <b>{Math.round((activeCellClip.inPoint ?? 0) * 100)}%</b>
+                      </div>
+                      <div class="arena-slider-row">
+                        <span>Out</span>
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.02"
+                          value={activeCellClip.outPoint ?? 1}
+                          oninput={(e) => { activeCellClip!.outPoint = Number((e.currentTarget as HTMLInputElement).value); }}
+                        />
+                        <b>{Math.round((activeCellClip.outPoint ?? 1) * 100)}%</b>
+                      </div>
+                      <div class="cue-points-row">
+                        <span>Cue Points</span>
+                        {#each [0, 0.25, 0.5, 0.75] as frac, ci (ci)}
+                          <button
+                            class="mini-pill"
+                            onclick={() => jumpToCuePoint(activeCellClip!, frac)}
+                            title={`Saltar al ${Math.round(frac * 100)}% del vídeo`}
+                          >C{ci + 1}</button>
+                        {/each}
+                      </div>
+                    {/if}
+                    {#if activeCellClip.kind === 'text'}
+                      <div class="arena-slider-row">
+                        <span>Texto</span>
+                        <input
+                          class="map-input"
+                          style="flex:1"
+                          value={activeCellClip.textContent ?? activeCellClip.name}
+                          oninput={(e) => { activeCellClip!.textContent = (e.currentTarget as HTMLInputElement).value; }}
+                          placeholder="Texto en vivo…"
+                        />
+                        <input
+                          class="fx-color-dot"
+                          type="color"
+                          value={activeCellClip.textColor ?? '#ffffff'}
+                          oninput={(e) => { activeCellClip!.textColor = (e.currentTarget as HTMLInputElement).value; }}
+                        />
+                      </div>
+                    {:else if activeCellClip.kind === 'solid'}
+                      <div class="arena-slider-row">
+                        <span>Color</span>
+                        <input
+                          class="fx-color-dot"
+                          type="color"
+                          value={activeCellClip.solidColor ?? '#c04bff'}
+                          oninput={(e) => { activeCellClip!.solidColor = (e.currentTarget as HTMLInputElement).value; }}
+                        />
+                        <b>{activeCellClip.solidColor ?? '#c04bff'}</b>
+                      </div>
+                    {/if}
                   </div>
                 {/if}
                 <div class="selection-actions">
@@ -3003,6 +4194,18 @@
                     <span>Rotación</span>
                     <input type="range" min="-180" max="180" step="1" bind:value={activeLayer.transform.rotation} />
                     <b>{Math.round(activeLayer.transform.rotation)}°</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Transición</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="3"
+                      step="0.05"
+                      value={activeLayer.transitionDuration ?? 0.25}
+                      oninput={(e) => { activeLayer!.transitionDuration = Number((e.currentTarget as HTMLInputElement).value); }}
+                    />
+                    <b>{(activeLayer.transitionDuration ?? 0.25).toFixed(2)}s</b>
                   </div>
                   <div class="arena-section-head">
                     <span>Lienzo del proyecto (px)</span>
@@ -3123,6 +4326,71 @@
                     <span>Invertir</span>
                     <input type="range" min="0" max="1" step="0.05" value={fx.invert} oninput={(e) => updateLayerFx(li, { invert: Number((e.currentTarget as HTMLInputElement).value) })} />
                     <b>{Math.round(fx.invert * 100)}%</b>
+                  </div>
+                </div>
+              {:else if inspectorTab === 'comp'}
+                <div class="arena-sliders fx-rack-scroll">
+                  <div class="arena-section-head">
+                    <span>Composición Master FX</span>
+                    <button class="mini-pill" onclick={() => { masterFx = defaultMasterFx(); showToast('Master FX reiniciados'); }}>Reset</button>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Brillo</span>
+                    <input type="range" min="0.2" max="2" step="0.02" bind:value={masterFx.brightness} />
+                    <b>{Math.round(masterFx.brightness * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Contraste</span>
+                    <input type="range" min="0.2" max="2.5" step="0.02" bind:value={masterFx.contrast} />
+                    <b>{Math.round(masterFx.contrast * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Saturación</span>
+                    <input type="range" min="0" max="2.5" step="0.02" bind:value={masterFx.saturation} />
+                    <b>{Math.round(masterFx.saturation * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Matiz</span>
+                    <input type="range" min="-180" max="180" step="1" bind:value={masterFx.hue} />
+                    <b>{Math.round(masterFx.hue)}°</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Invertir</span>
+                    <input type="range" min="0" max="1" step="0.05" bind:value={masterFx.invert} />
+                    <b>{Math.round(masterFx.invert * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Strobo Master</span>
+                    <input type="range" min="0" max="1" step="0.02" bind:value={masterFx.strobe} />
+                    <b>{Math.round(masterFx.strobe * 100)}%</b>
+                  </div>
+
+                  <div class="fx-sub-title">Audio-Reactivo FFT</div>
+                  <div class="fx-toggle-row">
+                    <button class="mini-pill" class:active={fftEnabled} onclick={() => void toggleAudioFft()}>
+                      {fftEnabled ? 'Micrófono FFT ON' : 'Activar Audio FFT'}
+                    </button>
+                    <select class="blend-select" bind:value={masterFx.fftBand} title="Banda de frecuencia FFT">
+                      <option value="low">Graves (Bass)</option>
+                      <option value="mid">Medios (Mid)</option>
+                      <option value="high">Agudos (High)</option>
+                      <option value="all">Mezcla Total</option>
+                    </select>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Ganancia FFT</span>
+                    <input type="range" min="0.4" max="3" step="0.05" bind:value={fftGain} />
+                    <b>{fftGain.toFixed(2)}×</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Latido Zoom</span>
+                    <input type="range" min="0" max="1" step="0.02" bind:value={masterFx.fftScale} />
+                    <b>{Math.round(masterFx.fftScale * 100)}%</b>
+                  </div>
+                  <div class="arena-slider-row">
+                    <span>Flash Brillo</span>
+                    <input type="range" min="0" max="1" step="0.02" bind:value={masterFx.fftBrightness} />
+                    <b>{Math.round(masterFx.fftBrightness * 100)}%</b>
                   </div>
                 </div>
               {/if}
@@ -3384,6 +4652,11 @@
                                   <option value={li}>{layer.name}</option>
                                 {/each}
                               </select>
+                              <button
+                                class="mini-pill"
+                                onclick={() => resetLayerTransform(overlayLayerIndex)}
+                                title="Centrar y restablecer escala de la capa"
+                              >Centrar</button>
                             {/if}
                             <span class="chip purple">{activeOutput.slices.length} corte(s)</span>
                             <span class="chip">{activeOutput.width}×{activeOutput.height}</span>
@@ -3399,6 +4672,7 @@
                           >
                             <MappedOutputCanvas
                               layers={compositeLayers}
+                              {layerGroups}
                               outputConfig={activeOutput}
                               masterOpacity={project.master_opacity}
                               crossfader={project.crossfader}
@@ -3406,6 +4680,7 @@
                               playing={playing && appMode === 'studio'}
                               {blackout}
                               bpm={project.bpm}
+                              reframeOverlayLayer={showLayerOverlay ? overlayLayerIndex : null}
                               isOutputWindow={false}
                             />
                             {#each activeOutput.slices as slice, index (index)}
@@ -3522,6 +4797,9 @@
                                 <option value="composition">Composición completa</option>
                                 <option value="group:A">Grupo Bus A</option>
                                 <option value="group:B">Grupo Bus B</option>
+                                {#each layerGroups as grp (grp.id)}
+                                  <option value={`grp:${grp.id}`}>Grupo: {grp.name}</option>
+                                {/each}
                                 {#each project.layers as layer, li (li)}
                                   <option value={`layer:${li}`}>Solo {layer.name} (Capa {li + 1})</option>
                                 {/each}
@@ -3576,6 +4854,9 @@
                                 <option value="composition">Composición completa (todas las capas)</option>
                                 <option value="group:A">Grupo Bus A (Crossfader A)</option>
                                 <option value="group:B">Grupo Bus B (Crossfader B)</option>
+                                {#each layerGroups as grp (grp.id)}
+                                  <option value={`grp:${grp.id}`}>Grupo: {grp.name}</option>
+                                {/each}
                                 {#each project.layers as layer, li (li)}
                                   <option value={`layer:${li}`}>Solo {layer.name} (Capa {li + 1})</option>
                                 {/each}
@@ -3769,10 +5050,36 @@
                       {/if}
                       <div class="actions-row">
                         <button class="pill" onclick={chooseVideo}>Elegir vídeo…</button>
-                        <button class="btn-primary" onclick={runConvert} disabled={!convertPath || convertBusy}>
+                        <button
+                          class="btn-primary"
+                          onclick={() => { convertFrames = 0; convertTotalFrames = 0; convertPercent = 0; convertFpsSpeed = 0; convertDone = false; void runConvert(); }}
+                          disabled={!convertPath || convertBusy}
+                        >
                           {#if convertBusy}<span class="spinner"></span> Convirtiendo…{:else}Convertir a DXV3{/if}
                         </button>
                       </div>
+                      {#if convertBusy || convertDone}
+                        <div class="convert-progress-wrap">
+                          <div class="convert-progress-head">
+                            <span>
+                              {convertDone ? 'Conversión completada' : (convertBackend || 'Codificando DXV3…')}
+                              {convertFpsSpeed > 1 && !convertDone ? ` · ${Math.round(convertFpsSpeed)} fps` : ''}
+                            </span>
+                            <b>
+                              {convertTotalFrames > 0
+                                ? `${convertFrames} / ${convertTotalFrames} (${Math.round(convertPercent)}%)`
+                                : `${convertFrames} fotograma(s)${convertDone ? ' · 100%' : ''}`}
+                            </b>
+                          </div>
+                          <div class="convert-progress-bar">
+                            <div
+                              class="convert-progress-fill"
+                              class:indeterminate={convertBusy && !convertDone && convertTotalFrames === 0}
+                              style={`width:${convertDone ? 100 : convertTotalFrames > 0 ? Math.max(4, Math.min(99, convertPercent)) : Math.min(95, Math.max(8, (convertFrames % 600) / 6))}%`}
+                            ></div>
+                          </div>
+                        </div>
+                      {/if}
                       {#if convertOutput}
                         <span class="chip green"><span class="dot"></span> {convertOutput}</span>
                       {/if}
@@ -4037,10 +5344,23 @@
           {project.layers[contextMenu.layer]?.name ?? `Capa ${contextMenu.layer + 1}`}{contextMenu.column !== null ? ` · Col ${contextMenu.column + 1}` : ''}
         </div>
         {#if contextMenu.column !== null}
+          {@const ctxClip = project.layers[contextMenu.layer]?.clips?.[contextMenu.column] ?? null}
           <button onclick={() => { selectCell(contextMenu!.layer, contextMenu!.column!); contextMenu = null; }}>Previsualizar en PREVIEW</button>
           <button onclick={() => { triggerCell(contextMenu!.layer, contextMenu!.column!); contextMenu = null; }}>Lanzar en EN VIVO</button>
-          {#if project.layers[contextMenu.layer]?.clips?.[contextMenu.column]}
+          {#if ctxClip && ctxClip.kind === 'video' && ctxClip.path && !isMovVideo(ctxClip)}
+            <button onclick={() => { convertClipPathNow(ctxClip.path!); contextMenu = null; }}>Convertir a DXV3 (GPU)…</button>
+          {/if}
+          {#if ctxClip}
+            <button onclick={() => { ctxClip.triggerMode = ctxClip.triggerMode === 'piano' ? 'normal' : 'piano'; showToast(`Modo disparo: ${ctxClip.triggerMode === 'piano' ? 'Piano (Hold)' : 'Normal'}`); contextMenu = null; }}>
+              Disparo: {ctxClip.triggerMode === 'piano' ? 'Cambiar a Normal' : 'Cambiar a Piano (Hold)'}
+            </button>
             <button class="danger" onclick={() => { clearCell(contextMenu!.layer, contextMenu!.column!); contextMenu = null; }}>Quitar clip de la celda</button>
+          {:else}
+            <div class="menu-sep"></div>
+            <button onclick={() => { createExternalInputSlot(contextMenu!.layer, contextMenu!.column!, 'capture'); contextMenu = null; }}>+ Slot Capturadora USB/HDMI</button>
+            <button onclick={() => { createExternalInputSlot(contextMenu!.layer, contextMenu!.column!, 'mobile'); contextMenu = null; }}>+ Slot Cámara Móvil (iPhone/Android)</button>
+            <button onclick={() => { createExternalInputSlot(contextMenu!.layer, contextMenu!.column!, 'ndi'); contextMenu = null; }}>+ Slot Entrada NDI</button>
+            <button onclick={() => { createExternalInputSlot(contextMenu!.layer, contextMenu!.column!, 'stream'); contextMenu = null; }}>+ Slot Stream RTMP / RTSP</button>
           {/if}
           <div class="menu-sep"></div>
         {/if}
@@ -4053,6 +5373,52 @@
         {#if project.layers.length > 1}
           <div class="menu-sep"></div>
           <button class="danger" onclick={() => { removeLayerAt(contextMenu!.layer); contextMenu = null; }}>Eliminar capa</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if midiModalOpen}
+    <MidiModal snapshot={midiSnap} onClose={() => (midiModalOpen = false)} />
+  {/if}
+
+  {#if liveInputsModalOpen}
+    <LiveInputsModal
+      onAssign={assignLiveInput}
+      onClose={() => (liveInputsModalOpen = false)}
+    />
+  {/if}
+
+  {#if libraryContextMenu}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="ctx-backdrop" onclick={() => (libraryContextMenu = null)} oncontextmenu={(e) => { e.preventDefault(); libraryContextMenu = null; }}>
+      <div class="ctx-menu" style={`left:${libraryContextMenu.x}px;top:${libraryContextMenu.y}px;`} onclick={(e) => e.stopPropagation()}>
+        <div class="ctx-head">{libraryContextMenu.item.name}</div>
+        <button onclick={() => {
+          const item = libraryContextMenu!.item;
+          libraryContextMenu = null;
+          activateItem(item);
+        }}>Previsualizar en PREVIEW</button>
+        <button onclick={() => {
+          const item = libraryContextMenu!.item;
+          libraryContextMenu = null;
+          const target = activeCell ?? { layer: 0, column: 0 };
+          assignItemToCell(item, target.layer, target.column, false);
+        }}>Enviar a celda seleccionada</button>
+        <button onclick={() => {
+          const item = libraryContextMenu!.item;
+          libraryContextMenu = null;
+          const target = activeCell ?? { layer: 0, column: 0 };
+          assignItemToCell(item, target.layer, target.column, false);
+          triggerCell(target.layer, target.column);
+        }}>Enviar y lanzar EN VIVO</button>
+        {#if libraryContextMenu.item.kind === 'video' && !isMovVideo(libraryContextMenu.item)}
+          <div class="menu-sep"></div>
+          <button onclick={() => {
+            const path = libraryContextMenu!.item.path;
+            libraryContextMenu = null;
+            convertClipPathNow(path);
+          }}>Convertir a DXV3 (GPU)…</button>
         {/if}
       </div>
     </div>

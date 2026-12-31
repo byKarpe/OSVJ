@@ -4122,6 +4122,207 @@ input[type="range"]::-webkit-slider-thumb {
   pointer-events: none;
   z-index: 25;
 }
+
+/* ---------- 3er Visor: Salidas / Cortes en vivo ---------- */
+.outputs-monitor-panel {
+  flex: 1.05;
+  min-width: 170px;
+  margin-right: 8px;
+}
+.outputs-monitor-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 6px;
+  align-items: stretch;
+}
+.output-mini-tile {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  cursor: pointer;
+  background: #05020c;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.output-mini-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* ---------- Grupos de capas (Layer Groups) ---------- */
+.groups-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  flex-shrink: 0;
+}
+.group-card {
+  min-width: 210px;
+  max-width: 260px;
+  padding: 7px 9px;
+  border-radius: 11px;
+  background: rgba(14, 9, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 3px solid var(--grp-color, var(--accent));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.group-card-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--grp-color, var(--accent));
+  flex-shrink: 0;
+}
+.group-name-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.group-name-input:focus {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 5px;
+  padding: 1px 4px;
+}
+.group-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.group-layer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.grp-layer-chip {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--muted);
+}
+.grp-layer-chip.in {
+  background: var(--grp-color, var(--accent));
+  border-color: transparent;
+  color: #090714;
+}
+.group-controls-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  align-items: center;
+}
+.layer-grp-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+/* ---------- Decks estilo Resolume Arena + Cues estilo FreeStyler X2 ---------- */
+.decks-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+.deck-tab {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.deck-tab:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+.deck-tab.active {
+  background: var(--accent);
+  border-color: transparent;
+  color: #0b0816;
+}
+.deck-tab.add {
+  border-style: dashed;
+}
+
+.ls-cues-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ls-override-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+.ls-override-row .pill.active {
+  background: var(--accent);
+  border-color: transparent;
+  color: #0b0816;
+}
+.ls-cue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ls-cue-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.ls-cue-row.active {
+  background: rgba(192, 75, 255, 0.2);
+  border-color: var(--accent);
+}
+.ls-cue-fire {
+  flex: 1;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ls-cue-fire b {
+  font-size: 12px;
+}
+.ls-cue-fire small {
+  font-size: 10px;
+  color: var(--text-dim);
+}
 .led-testcard {
   position: relative;
   width: 100%;
@@ -4348,4 +4549,258 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* ---------- Orden de fixtures y cues en LightShow ---------- */
+.ls-fixture-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ls-order-btn {
+  height: 28px;
+  width: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-size: 9px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.ls-order-btn:hover:not(:disabled) {
+  background: rgba(167, 139, 250, 0.28);
+  color: #fff;
+}
+.ls-order-btn:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+.ls-order-num {
+  font-size: 10px;
+  font-weight: 700;
+  color: #c4b5fd;
+  margin-right: 2px;
+}
+.ls-cue-actions,
+.ls-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------- Fuentes integradas, Audio FFT, Texto en vivo y Cue Points ---------- */
+.sources-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.source-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.source-card:hover {
+  background: rgba(167, 139, 250, 0.16);
+  border-color: rgba(167, 139, 250, 0.55);
+}
+.source-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.35);
+}
+.source-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.source-meta b {
+  font-size: 12px;
+}
+.source-meta small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.fft-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.fft-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.fft-bars i {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: #38bdf8;
+  transition: height 0.06s linear;
+}
+.fft-btn.active .fft-bars i {
+  background: #4ade80;
+}
+.midi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.midi-pill.pulse {
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.75);
+  border-color: rgba(74, 222, 128, 0.9);
+}
+
+/* ---------- Buscador agrupado, Lock Layout, Clips estilo Arena y Título editable ---------- */
+.lib-group-head {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  padding: 6px 4px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 6px 0 6px;
+}
+.lib-group-head.lossless {
+  color: #4ade80;
+  border-bottom-color: rgba(74, 222, 128, 0.25);
+}
+.lib-group-head.mp4 {
+  color: #38bdf8;
+  border-bottom-color: rgba(56, 189, 248, 0.25);
+}
+.kind-badge.dxv {
+  background: rgba(34, 197, 94, 0.82);
+  color: #052e16;
+  font-weight: 800;
+}
+.studio.layout-locked .splitter-v,
+.studio.layout-locked .splitter-h {
+  opacity: 0.2;
+  cursor: default;
+  pointer-events: none;
+}
+.dock-draggable {
+  cursor: grab;
+}
+.dock-draggable:active {
+  cursor: grabbing;
+}
+.project-name-chip {
+  cursor: pointer;
+}
+.project-name-edit {
+  height: 26px;
+  width: 130px;
+  border-radius: 999px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(139, 92, 246, 0.28);
+  border: 1px solid rgba(167, 139, 250, 0.75);
+  outline: none;
+}
+.cell-name-btn {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #f8fafc;
+  background: linear-gradient(180deg, rgba(10, 6, 22, 0.65), rgba(10, 6, 22, 0.92));
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.cell-name-btn:hover {
+  background: rgba(139, 92, 246, 0.85);
+  color: #fff;
+}
+.convert-progress-wrap {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.convert-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.convert-progress-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  border: 1px solid rgba(167, 139, 250, 0.25);
+}
+.convert-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8b5cf6, #ec4899, #2bd4ff);
+  transition: width 0.18s ease;
+}
+.convert-progress-fill.indeterminate {
+  background-size: 200% 100%;
+  animation: convertShimmer 1.4s linear infinite;
+}
+@keyframes convertShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+.cue-points-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.cue-points-row span {
+  margin-right: auto;
+}
+.live-solid-fill {
+  width: 100%;
+  height: 100%;
+}
+.live-text-overlay {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 6%;
+  font-size: clamp(20px, 5vw, 72px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.72);
+  user-select: none;
 }

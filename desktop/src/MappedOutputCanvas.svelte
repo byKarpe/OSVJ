@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { convertFileSrc } from '@tauri-apps/api/core';
-  import type { CompositeFx, CompositeLayer } from './LiveComposite.svelte';
+  import type { CompositeFx, CompositeLayer, MasterCompositionFx } from './LiveComposite.svelte';
+  import { getDxvLayerCanvas } from './dxvGpu';
+  import { attachMediaStream } from './liveCapture';
 
   export interface MappedSliceState {
     name: string;
@@ -24,9 +26,20 @@
     slices: MappedSliceState[];
   }
 
+  export interface LayerGroupState {
+    id: string;
+    name: string;
+    color: string;
+    opacity: number;
+    visible: boolean;
+    parentGroupId: string | null;
+    layerIndices: number[];
+  }
+
   let {
     layers,
     outputConfig,
+    layerGroups = [],
     masterOpacity = 1,
     crossfader = 0.5,
     soloLayer = null,
@@ -34,9 +47,13 @@
     blackout = false,
     bpm = 120,
     isOutputWindow = false,
+    masterFx,
+    fftLevel = 0,
+    reframeOverlayLayer = null,
   }: {
     layers: CompositeLayer[];
     outputConfig: MappedOutputState | null;
+    layerGroups?: LayerGroupState[];
     masterOpacity: number;
     crossfader: number;
     soloLayer: number | null;
@@ -44,6 +61,9 @@
     blackout: boolean;
     bpm?: number;
     isOutputWindow?: boolean;
+    masterFx?: MasterCompositionFx;
+    fftLevel?: number;
+    reframeOverlayLayer?: number | null;
   } = $props();
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -107,10 +127,38 @@
     return parts.length > 0 ? parts.join(' ') : 'none';
   }
 
+  function resolveGroupLayerIndices(groupId: string, visited = new Set<string>()): { indices: Set<number>; gain: number } {
+    if (visited.has(groupId)) return { indices: new Set(), gain: 1 };
+    visited.add(groupId);
+    const group = layerGroups.find((g) => g.id === groupId);
+    if (!group || !group.visible || group.opacity <= 0.001) {
+      return { indices: new Set(), gain: 0 };
+    }
+    const indices = new Set<number>(group.layerIndices);
+    // Incluye recursivamente cualquier sub-grupo asignado a este grupo padre.
+    for (const child of layerGroups) {
+      if (child.parentGroupId === groupId) {
+        const sub = resolveGroupLayerIndices(child.id, visited);
+        if (sub.gain > 0.001) {
+          for (const idx of sub.indices) indices.add(idx);
+        }
+      }
+    }
+    return { indices, gain: group.opacity };
+  }
+
   function filterLayersForRouting(routing: string | undefined): CompositeLayer[] {
     if (!routing || routing === 'composition') return layers;
     if (routing === 'group:A') return layers.filter((l) => l.crossfade === 'A');
     if (routing === 'group:B') return layers.filter((l) => l.crossfade === 'B');
+    if (routing.startsWith('grp:')) {
+      const groupId = routing.slice(4);
+      const resolved = resolveGroupLayerIndices(groupId);
+      if (resolved.gain <= 0.001) return [];
+      return layers
+        .filter((l) => resolved.indices.has(l.index))
+        .map((l) => ({ ...l, opacity: l.opacity * resolved.gain }));
+    }
     if (routing.startsWith('layer:')) {
       const idx = Number(routing.slice(6));
       return layers.filter((l) => l.index === idx);
@@ -132,6 +180,11 @@
     if (!routing || routing === 'composition') return 'Composición';
     if (routing === 'group:A') return 'Bus A';
     if (routing === 'group:B') return 'Bus B';
+    if (routing.startsWith('grp:')) {
+      const groupId = routing.slice(4);
+      const g = layerGroups.find((item) => item.id === groupId);
+      return g ? `Grupo: ${g.name}` : 'Grupo';
+    }
     if (routing.startsWith('layer:')) return `Capa ${Number(routing.slice(6)) + 1}`;
     if (routing.startsWith('layers:')) {
       return `Capas ${routing
@@ -377,9 +430,31 @@
         ctx.rotate((tf.rotation * Math.PI) / 180);
         ctx.scale(sx, sy);
 
+        const dxvCanvas =
+          layer.clip.kind === 'video' || layer.clip.kind === 'ndi'
+            ? getDxvLayerCanvas(layer.index)
+            : null;
         const vid = videoRefs[layer.index];
         const img = imgRefs[layer.index];
-        if (layer.clip.kind === 'video' && vid && vid.readyState >= 2 && vid.videoWidth > 0) {
+        if (dxvCanvas && dxvCanvas.width > 0 && dxvCanvas.height > 0) {
+          const vAspect = dxvCanvas.width / dxvCanvas.height;
+          const cAspect = w / h;
+          let dw = w;
+          let dh = h;
+          if (vAspect > cAspect) {
+            dw = h * vAspect;
+            dh = h;
+          } else {
+            dw = w;
+            dh = w / vAspect;
+          }
+          ctx.drawImage(dxvCanvas, -dw / 2, -dh / 2, dw, dh);
+        } else if (
+          (layer.clip.kind === 'video' || layer.clip.kind === 'capture' || layer.clip.kind === 'mobile') &&
+          vid &&
+          vid.readyState >= 2 &&
+          vid.videoWidth > 0
+        ) {
           // Ajuste mínimo sin distorsión (contain/cover inteligente según relación de aspecto).
           const vAspect = vid.videoWidth / vid.videoHeight;
           const cAspect = w / h;
@@ -393,7 +468,12 @@
             dh = w / vAspect;
           }
           ctx.drawImage(vid, -dw / 2, -dh / 2, dw, dh);
-        } else if ((layer.clip.kind === 'image' || layer.clip.kind === 'animated') && img && img.complete && img.naturalWidth > 0) {
+        } else if (
+          (layer.clip.kind === 'image' || layer.clip.kind === 'animated' || layer.clip.kind === 'stream') &&
+          img &&
+          img.complete &&
+          img.naturalWidth > 0
+        ) {
           const iAspect = img.naturalWidth / img.naturalHeight;
           const cAspect = w / h;
           let dw = w;
@@ -406,6 +486,19 @@
             dh = w / iAspect;
           }
           ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        } else if (layer.clip.kind === 'solid') {
+          ctx.fillStyle = layer.clip.solidColor || '#c04bff';
+          ctx.fillRect(-w / 2, -h / 2, w, h);
+        } else if (layer.clip.kind === 'text') {
+          const text = layer.clip.textContent || layer.clip.name || 'OSVJ';
+          const fontSize = Math.max(24, Math.round(h * 0.14));
+          ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.shadowColor = 'rgba(0,0,0,0.65)';
+          ctx.shadowBlur = Math.round(fontSize * 0.18);
+          ctx.fillStyle = layer.clip.textColor || '#ffffff';
+          ctx.fillText(text, 0, 0, w * 0.9);
         } else if (layer.clip.kind === 'builtin') {
           ctx.save();
           ctx.translate(-w / 2, -h / 2);
@@ -421,6 +514,35 @@
           ctx.lineWidth = Math.max(2, fx.border * 18);
           ctx.strokeRect(0, 0, w, h);
           ctx.restore();
+        }
+      }
+
+      // Efectos globales de composición (Master FX + Audio FFT)
+      if (masterFx) {
+        const b = (masterFx.brightness ?? 1) + fftLevel * (masterFx.fftBrightness ?? 0) * 0.9;
+        const c = masterFx.contrast ?? 1;
+        const s = masterFx.saturation ?? 1;
+        const hDeg = masterFx.hue ?? 0;
+        const inv = masterFx.invert ?? 0;
+        const parts: string[] = [];
+        if (Math.abs(b - 1) > 0.01) parts.push(`brightness(${b.toFixed(2)})`);
+        if (Math.abs(c - 1) > 0.01) parts.push(`contrast(${c.toFixed(2)})`);
+        if (Math.abs(s - 1) > 0.01) parts.push(`saturate(${s.toFixed(2)})`);
+        if (Math.abs(hDeg) > 0.5) parts.push(`hue-rotate(${Math.round(hDeg)}deg)`);
+        if (inv > 0.01) parts.push(`invert(${Math.round(inv * 100)}%)`);
+        const strobeDark =
+          masterFx.strobe > 0.02 &&
+          playing &&
+          ((nowSec / Math.max(0.05, beatSec / (1 + masterFx.strobe * 7))) % 1) >= 0.5;
+        if (parts.length > 0) {
+          ctx.save();
+          ctx.filter = parts.join(' ');
+          ctx.drawImage(target, 0, 0);
+          ctx.restore();
+        }
+        if (strobeDark) {
+          ctx.fillStyle = 'rgba(0,0,0,0.94)';
+          ctx.fillRect(0, 0, w, h);
         }
       }
     }
@@ -469,14 +591,53 @@
         return;
       }
 
-      // 1. Pre-compone solo cada fuente única (composition, layer:0, group:A...) una sola vez por frame!
+      // 1. Pre-compone cada fuente única usando la proporción REAL (sin apaisar/estirar)
+      //    calculada a partir de los cortes que consumen esa fuente (dstW/srcW vs dstH/srcH).
       const uniqueRoutings = new Set<string>();
+      const routingDims = new Map<string, [number, number]>();
       if (!outputConfig.test_pattern) {
         for (const s of slices) uniqueRoutings.add(s.sourceLayer || 'composition');
         for (const routing of uniqueRoutings) {
+          const matching = slices.filter((s) => (s.sourceLayer || 'composition') === routing);
+          let aspectSum = 0;
+          let aspectCount = 0;
+          for (const s of matching) {
+            const rotDeg = ((s.rotation ?? 0) % 360 + 360) % 360;
+            const swapped = rotDeg === 90 || rotDeg === 270;
+            const effDstW = swapped ? s.dst[3] : s.dst[2];
+            const effDstH = swapped ? s.dst[2] : s.dst[3];
+            const srcW = Math.max(0.005, s.src[2]);
+            const srcH = Math.max(0.005, s.src[3]);
+            const logicalW = effDstW / srcW;
+            const logicalH = effDstH / srcH;
+            if (logicalW > 1 && logicalH > 1) {
+              aspectSum += logicalW / logicalH;
+              aspectCount += 1;
+            }
+          }
+          const logicalAspect = aspectCount > 0 ? Math.max(0.2, Math.min(5, aspectSum / aspectCount)) : cw / Math.max(1, ch);
+          const compMax = isOutputWindow ? 1920 : 800;
+          const compW = logicalAspect >= 1 ? compMax : Math.max(64, Math.round(compMax * logicalAspect));
+          const compH = logicalAspect >= 1 ? Math.max(64, Math.round(compMax / logicalAspect)) : compMax;
+          routingDims.set(routing, [compW, compH]);
+
           const subset = filterLayersForRouting(routing);
-          const buf = getCompCanvas(routing, cw, ch);
+          const buf = getCompCanvas(routing, compW, compH);
           compositeLayersOnto(buf, subset, routing !== 'composition', nowMs);
+        }
+      }
+
+      // 1b. Si está activo «Ver capa sobre cortes» en Mapeo, dibuja primero el vídeo base COMPLETO
+      //     semitransparente detrás de los cortes para que el usuario pueda reencuadrarlo sin verlo cortado.
+      if (!isOutputWindow && reframeOverlayLayer !== null && !outputConfig.test_pattern) {
+        const ovSubset = layers.filter((l) => l.index === reframeOverlayLayer);
+        if (ovSubset.length > 0) {
+          const ovBuf = getCompCanvas('__reframe_overlay__', cw, ch);
+          compositeLayersOnto(ovBuf, ovSubset, true, nowMs);
+          ctx.save();
+          ctx.globalAlpha = 0.42;
+          ctx.drawImage(ovBuf, 0, 0, cw, ch);
+          ctx.restore();
         }
       }
 
@@ -537,7 +698,25 @@
   <!-- Pool único de medios (1 elemento por capa activa, nunca duplicado por cabinet) -->
   <div class="media-pool-hidden" aria-hidden="true">
     {#each layers as layer (layer.index)}
-      {#if layer.clip && canDisplayMedia(layer.clip.kind, layer.clip.path)}
+      {#if layer.clip && (layer.clip.kind === 'capture' || layer.clip.kind === 'mobile') && layer.clip.path}
+        <video
+          muted
+          autoplay
+          playsinline
+          use:attachMediaStream={{
+            key: layer.clip.path,
+            shouldPlay: playing && !blackout && layer.visible,
+          }}
+          bind:this={videoRefs[layer.index]}
+        ></video>
+      {:else if layer.clip && layer.clip.kind === 'stream' && layer.clip.path}
+        <img
+          src={layer.clip.path}
+          alt=""
+          crossorigin="anonymous"
+          bind:this={imgRefs[layer.index]}
+        />
+      {:else if layer.clip && canDisplayMedia(layer.clip.kind, layer.clip.path)}
         {@const src = convertFileSrc(layer.clip.path as string)}
         {#if layer.clip.kind === 'video'}
           {#key src}

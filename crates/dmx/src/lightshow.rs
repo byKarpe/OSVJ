@@ -317,6 +317,351 @@ pub fn builtin_profiles() -> Vec<FixtureProfile> {
             vec![c("Dimmer", Dimmer)],
             "Integrado",
         ),
+        // --- Librería ampliada estilo FreeStyler X2 (equipos reales populares) ---
+        FixtureProfile::single_mode(
+            "builtin:sharpy_16ch",
+            "Clay Paky",
+            "Sharpy Beam 16CH",
+            "Moving Head Beam",
+            "16 canales",
+            vec![
+                c("Rueda de color", ColorWheel),
+                ChannelSpec::shutter_open("Strobe / Shutter"),
+                c("Dimmer", Dimmer),
+                c("Gobo", Gobo),
+                c("Prisma", Prism),
+                c("Rotación Prisma", Effect),
+                c("Efecto", Effect),
+                c("Frost", Frost),
+                c("Enfoque", Focus),
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Macro", Macro),
+                c("Reset", Other),
+                c("Lámpara", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:beam_7r_16ch",
+            "Genérico Stage",
+            "Beam 7R 230W 16CH",
+            "Moving Head Beam",
+            "16 canales",
+            vec![
+                c("Rueda de color", ColorWheel),
+                c("Strobe", Strobe),
+                c("Dimmer", Dimmer),
+                c("Gobo", Gobo),
+                c("Prisma", Prism),
+                c("Rotación Prisma", Effect),
+                c("Frost", Frost),
+                c("Enfoque", Focus),
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad Pan/Tilt", Speed),
+                c("Macro", Macro),
+                c("Reset", Other),
+                c("Lámpara", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:beam_9r_16ch",
+            "Genérico Stage",
+            "Beam 9R 260W 16CH",
+            "Moving Head Beam",
+            "16 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad", Speed),
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+                c("Rueda de color", ColorWheel),
+                c("Gobo", Gobo),
+                c("Prisma", Prism),
+                c("Rotación Prisma", Effect),
+                c("Frost", Frost),
+                c("Enfoque", Focus),
+                c("Arcoíris", Effect),
+                c("Macro", Macro),
+                c("Reset / Lámpara", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:wash_19x15_zoom",
+            "Genérico Stage",
+            "Wash LED 19×15W Zoom 16CH",
+            "Moving Head Wash",
+            "16 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad", Speed),
+                c("Zoom", Zoom),
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Rueda de color", ColorWheel),
+                c("Macro Color", Macro),
+                c("Efecto", Effect),
+                c("Reset", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:wash_7x12_rgbw",
+            "Genérico DJ",
+            "Mini Wash 7×12W RGBW 14CH",
+            "Moving Head Wash",
+            "14 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fine", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fine", TiltFine),
+                c("Velocidad", Speed),
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Macro", Macro),
+                c("Velocidad Macro", Speed),
+                c("Reset", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:mini_spot_60w",
+            "Genérico DJ",
+            "Mini Spot LED 60W/90W 11CH",
+            "Moving Head Spot",
+            "11 canales",
+            vec![
+                c("Pan", Pan),
+                c("Tilt", Tilt),
+                c("Rueda de color", ColorWheel),
+                c("Gobo", Gobo),
+                c("Strobe", Strobe),
+                c("Dimmer", Dimmer),
+                c("Velocidad", Speed),
+                c("Prisma", Prism),
+                c("Enfoque", Focus),
+                c("Macro", Macro),
+                c("Reset", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:spider_8x3w",
+            "Genérico DJ",
+            "Spider Mini Beam 8×3W 15CH",
+            "Effect",
+            "15 canales",
+            vec![
+                c("Tilt Barra 1", Tilt),
+                c("Tilt Barra 2", Pan),
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+                c("Rojo 1", Red),
+                c("Verde 1", Green),
+                c("Azul 1", Blue),
+                c("Blanco 1", White),
+                c("Rojo 2", Red),
+                c("Verde 2", Green),
+                c("Azul 2", Blue),
+                c("Blanco 2", White),
+                c("Velocidad", Speed),
+                c("Macro", Macro),
+                c("Reset", Other),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:par_rgbwauv_9ch",
+            "Genérico Stage",
+            "PAR LED 18×12W RGBWA+UV 9CH",
+            "PAR LED",
+            "9 canales",
+            vec![
+                c("Dimmer", Dimmer),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Ámbar", ChannelFunction::Amber),
+                c("Ultravioleta", ChannelFunction::Ultraviolet),
+                c("Strobe", Strobe),
+                c("Macro", Macro),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:par_54x3_7ch",
+            "Genérico DJ",
+            "PAR LED Flat 54×3W 7CH",
+            "PAR LED",
+            "7 canales",
+            vec![
+                c("Dimmer", Dimmer),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Strobe", Strobe),
+                c("Macro", Macro),
+                c("Velocidad", Speed),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:blinder_4x100",
+            "Genérico Stage",
+            "Blinder 4×100W COB 8CH",
+            "Blinder",
+            "8 canales",
+            vec![
+                c("Dimmer Master", Dimmer),
+                c("Strobe", Strobe),
+                c("COB 1", Dimmer),
+                c("COB 2", Dimmer),
+                c("COB 3", Dimmer),
+                c("COB 4", Dimmer),
+                c("Macro", Macro),
+                c("Velocidad", Speed),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:sunstrip_10ch",
+            "Showtec",
+            "Sunstrip Active 10CH",
+            "LED Bar",
+            "10 canales",
+            vec![
+                c("Lámpara 1", Dimmer),
+                c("Lámpara 2", Dimmer),
+                c("Lámpara 3", Dimmer),
+                c("Lámpara 4", Dimmer),
+                c("Lámpara 5", Dimmer),
+                c("Lámpara 6", Dimmer),
+                c("Lámpara 7", Dimmer),
+                c("Lámpara 8", Dimmer),
+                c("Lámpara 9", Dimmer),
+                c("Lámpara 10", Dimmer),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:led_bar_pixel_24ch",
+            "Genérico Stage",
+            "Barra LED Pixel 8 Seg RGB 24CH",
+            "LED Bar",
+            "24 canales",
+            vec![
+                c("R1", Red),
+                c("G1", Green),
+                c("B1", Blue),
+                c("R2", Red),
+                c("G2", Green),
+                c("B2", Blue),
+                c("R3", Red),
+                c("G3", Green),
+                c("B3", Blue),
+                c("R4", Red),
+                c("G4", Green),
+                c("B4", Blue),
+                c("R5", Red),
+                c("G5", Green),
+                c("B5", Blue),
+                c("R6", Red),
+                c("G6", Green),
+                c("B6", Blue),
+                c("R7", Red),
+                c("G7", Green),
+                c("B7", Blue),
+                c("R8", Red),
+                c("G8", Green),
+                c("B8", Blue),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:atomic_strobe_4ch",
+            "Martin",
+            "Atomic 3000 Strobe 4CH",
+            "Strobe",
+            "4 canales",
+            vec![
+                c("Intensidad", Dimmer),
+                c("Duración Flash", Effect),
+                c("Velocidad Strobe", Strobe),
+                c("Efecto Especial", Macro),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:hazer_2ch",
+            "Genérico Atmos",
+            "Hazer / Máquina de Humo 2CH",
+            "Hazer / Smoke",
+            "2 canales",
+            vec![c("Salida Humo", Dimmer), c("Ventilador", Speed)],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:laser_rgb_12ch",
+            "Genérico Laser",
+            "Láser RGB Show 12CH",
+            "Laser",
+            "12 canales",
+            vec![
+                c("Modo", Macro),
+                c("Patrón", Gobo),
+                c("Posición X", Pan),
+                c("Posición Y", Tilt),
+                c("Velocidad Escaneo", Speed),
+                c("Zoom", Zoom),
+                c("Rotación Z", Effect),
+                c("Rotación X", Other),
+                c("Rotación Y", Other),
+                c("Color", ColorWheel),
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+            ],
+            "Integrado · FreeStyler",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:derby_fx_7ch",
+            "Genérico DJ",
+            "Derby LED FX 7CH",
+            "Effect",
+            "7 canales",
+            vec![
+                c("Dimmer", Dimmer),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Strobe", Strobe),
+                c("Rotación Motor", Speed),
+            ],
+            "Integrado · FreeStyler",
+        ),
     ]
 }
 
@@ -748,6 +1093,14 @@ pub fn movement_pads() -> Vec<PadInfo> {
         ("mov.tilt_wave", "Onda"),
         ("mov.spiral", "Espiral"),
         ("mov.bounce", "Rebote"),
+        // Presets más usados en fiestas, clubes y escenarios
+        ("mov.ballyhoo", "Ballyhoo Fiesta"),
+        ("mov.fan_out", "Abanico (Fan)"),
+        ("mov.fan_breath", "Abanico Dinámico"),
+        ("mov.tilt_drop", "Tilt Drop"),
+        ("mov.flyout", "Flyout Escenario"),
+        ("mov.cross_x", "Cruce en X"),
+        ("mov.crowd_scan", "Escaneo Pista"),
     ];
     entries
         .into_iter()
@@ -795,6 +1148,15 @@ pub fn effect_pads() -> Vec<PadInfo> {
         ("fx.pulse", "Pulso"),
         ("fx.rainbow", "Arcoíris"),
         ("fx.chase", "Chase"),
+        // Presets más usados en fiestas y discotecas
+        ("fx.police", "Policía Rojo/Azul"),
+        ("fx.fire_club", "Fuego Club"),
+        ("fx.cyber_bump", "Bump Cian/Magenta"),
+        ("fx.dimmer_wave", "Onda Dimmer"),
+        ("fx.blinder_hit", "Blinder Golpe"),
+        ("fx.random_spark", "Chispa Aleatoria"),
+        ("fx.uv_rave", "Rave UV / Neón"),
+        ("fx.strobe_color", "Strobe Color"),
     ] {
         pads.push(PadInfo {
             id: id.to_owned(),
@@ -1267,6 +1629,152 @@ fn base_effect(id: &str, t: f32, speed: f32, bpm: f32, phase: f32) -> Look {
             dimmer: 1.0,
             strobe: 1.0,
         },
+        "fx.police" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed * 2.0 + phase * 2.0).rem_euclid(2.0);
+            let is_red = beat < 1.0;
+            let flash = if beat.fract() < 0.45 || (beat.fract() > 0.55 && beat.fract() < 0.85) {
+                1.0
+            } else {
+                0.08
+            };
+            if is_red {
+                Look {
+                    r: 255,
+                    g: 0,
+                    b: 0,
+                    w: 0,
+                    wheel: 32,
+                    dimmer: flash,
+                    strobe: 0.0,
+                }
+            } else {
+                Look {
+                    r: 0,
+                    g: 40,
+                    b: 255,
+                    w: 0,
+                    wheel: 192,
+                    dimmer: flash,
+                    strobe: 0.0,
+                }
+            }
+        }
+        "fx.fire_club" => {
+            let wave = 0.5 + 0.5 * (t * speed * 5.2 + phase * TAU * 1.7).sin();
+            let flicker = 0.55 + 0.45 * (t * speed * 11.3 + phase * 7.0).sin().abs();
+            let g = (wave * 155.0).round() as u8;
+            Look {
+                r: 255,
+                g,
+                b: 0,
+                w: 0,
+                wheel: 64,
+                dimmer: flicker,
+                strobe: 0.0,
+            }
+        }
+        "fx.cyber_bump" => {
+            let step =
+                ((t * (bpm.max(40.0) / 60.0) * speed + phase * 0.5).floor() as i64).rem_euclid(2);
+            if step == 0 {
+                Look {
+                    r: 0,
+                    g: 245,
+                    b: 255,
+                    w: 0,
+                    wheel: 160,
+                    dimmer: 1.0,
+                    strobe: 0.0,
+                }
+            } else {
+                Look {
+                    r: 255,
+                    g: 0,
+                    b: 190,
+                    w: 0,
+                    wheel: 224,
+                    dimmer: 1.0,
+                    strobe: 0.0,
+                }
+            }
+        }
+        "fx.dimmer_wave" => {
+            let wave =
+                0.5 + 0.5 * (t * (bpm.max(40.0) / 60.0) * speed * TAU * 0.5 - phase * TAU).sin();
+            let hue = (t * 0.04 + phase * 0.1).rem_euclid(1.0);
+            let (r, g, b) = hsv_to_rgb(hue, 0.85, 1.0);
+            Look {
+                r,
+                g,
+                b,
+                w: 0,
+                wheel: (hue * 224.0).round().clamp(0.0, 255.0) as u8,
+                dimmer: 0.05 + 0.95 * wave * wave,
+                strobe: 0.0,
+            }
+        }
+        "fx.blinder_hit" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed * 0.5).rem_euclid(1.0);
+            let decay = (1.0 - beat).powf(2.2).clamp(0.08, 1.0);
+            Look {
+                r: 255,
+                g: 205,
+                b: 130,
+                w: 255,
+                wheel: 0,
+                dimmer: decay,
+                strobe: 0.0,
+            }
+        }
+        "fx.random_spark" => {
+            let tick = (t * speed * 9.0 + phase * 13.7).floor();
+            let hash = ((tick * 12.9898 + phase * 78.233).sin() * 43_758.547)
+                .fract()
+                .abs();
+            let lit = if hash > 0.68 { 1.0 } else { 0.06 };
+            Look {
+                r: 210,
+                g: 235,
+                b: 255,
+                w: 255,
+                wheel: 0,
+                dimmer: lit,
+                strobe: 0.0,
+            }
+        }
+        "fx.uv_rave" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed * 0.5 + phase * 0.3).rem_euclid(1.0);
+            let (r, g, b, wheel) = if beat < 0.33 {
+                (140, 0, 255, 210)
+            } else if beat < 0.66 {
+                (255, 0, 175, 224)
+            } else {
+                (0, 255, 210, 160)
+            };
+            let dim = 0.35 + 0.65 * (0.5 + 0.5 * (beat * TAU * 2.0).sin());
+            Look {
+                r,
+                g,
+                b,
+                w: 0,
+                wheel,
+                dimmer: dim,
+                strobe: 0.0,
+            }
+        }
+        "fx.strobe_color" => {
+            let hue = (t * speed * 0.45 + phase * 0.25).rem_euclid(1.0);
+            let (r, g, b) = hsv_to_rgb(hue, 1.0, 1.0);
+            Look {
+                r,
+                g,
+                b,
+                w: 0,
+                wheel: (hue * 224.0).round().clamp(0.0, 255.0) as u8,
+                dimmer: 1.0,
+                strobe: 1.0,
+            }
+        }
         _ => Look {
             r: 0,
             g: 0,
@@ -1556,6 +2064,51 @@ fn movement_pose(id: &str, t: f32, speed: f32, size: f32, phase: f32) -> (f32, f
             (0.5 + radius * theta.cos(), 0.5 + radius * theta.sin())
         }
         "mov.bounce" => (0.5, 0.5 + amp * (triangle(theta / TAU) * 2.0 - 1.0)),
+        "mov.ballyhoo" => {
+            // Movimiento caótico armónico clásico de fiesta con desfase por fixture
+            let p1 = (theta * 1.13 + phase * 4.3).sin();
+            let p2 = (theta * 0.67 + phase * 2.1).cos();
+            let t1 = (theta * 1.47 + phase * 5.7).cos();
+            let t2 = (theta * 0.83 + phase * 3.1).sin();
+            (
+                0.5 + amp * (0.65 * p1 + 0.35 * p2),
+                0.5 + amp * (0.6 * t1 + 0.4 * t2),
+            )
+        }
+        "mov.fan_out" => {
+            // Abanico simétrico en V según la posición del fixture
+            let spread = (phase.rem_euclid(1.0) - 0.5) * 2.0;
+            (0.5 + amp * spread, 0.42 + amp * 0.35 * spread.abs())
+        }
+        "mov.fan_breath" => {
+            let spread = (phase.rem_euclid(1.0) - 0.5) * 2.0;
+            let breath = 0.25 + 0.75 * (0.5 + 0.5 * theta.sin());
+            (0.5 + amp * spread * breath, 0.5 + amp * 0.4 * (theta.cos()))
+        }
+        "mov.tilt_drop" => {
+            let drop = (theta / TAU).rem_euclid(1.0);
+            (0.5, 0.2 + amp * 1.4 * drop)
+        }
+        "mov.flyout" => {
+            let u = (theta / TAU).rem_euclid(1.0);
+            let tilt = 0.85 - amp * 1.5 * u;
+            let spread = (phase.rem_euclid(1.0) - 0.5) * 0.5;
+            (0.5 + amp * spread, tilt)
+        }
+        "mov.cross_x" => {
+            let dir = if ((phase * 10.0).round() as i64) % 2 == 0 {
+                1.0
+            } else {
+                -1.0
+            };
+            let s = theta.sin();
+            (0.5 + amp * s * dir, 0.5 + amp * 0.75 * s)
+        }
+        "mov.crowd_scan" => {
+            let pan = 0.5 + amp * (triangle(theta / TAU) * 2.0 - 1.0);
+            let tilt = 0.62 + amp * 0.22 * (theta * 2.0).sin();
+            (pan, tilt)
+        }
         _ => (0.5, 0.5),
     };
     (pan.clamp(0.01, 0.99), tilt.clamp(0.01, 0.99))
@@ -1568,25 +2121,51 @@ fn scale_between(value: f32, low: u8, high: u8) -> u8 {
     (low + (high - low) * t).round().clamp(0.0, 255.0) as u8
 }
 
+/// Estado visual instantáneo de un fixture para el visualizador 3D.
+#[derive(Debug, Clone, Serialize)]
+pub struct FixtureVisualState {
+    /// Identificador único del fixture parcheado.
+    pub id: String,
+    /// Nombre visible del fixture.
+    pub name: String,
+    /// Categoría del perfil (Moving Head, Beam, Wash, PAR, Strobe, Laser, etc.).
+    pub category: String,
+    /// Grupo al que pertenece el fixture.
+    pub group: String,
+    /// Dirección DMX inicial (1..=512).
+    pub address: u16,
+    /// Posición horizontal normalizada (0..=1).
+    pub pan: f32,
+    /// Posición vertical normalizada (0..=1).
+    pub tilt: f32,
+    /// Canal rojo (0..=255).
+    pub r: u8,
+    /// Canal verde (0..=255).
+    pub g: u8,
+    /// Canal azul (0..=255).
+    pub b: u8,
+    /// Canal blanco (0..=255).
+    pub w: u8,
+    /// Intensidad final tras dimmer, máster, nivel y blackout (0..=1).
+    pub dimmer: f32,
+    /// Intensidad de strobe (0..=1).
+    pub strobe: f32,
+    /// Identificador del pad de movimiento activo.
+    pub movement: String,
+    /// Identificador del pad de efecto activo.
+    pub effect: String,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn apply_fixture(
-    buffer: &mut [u8; UNIVERSE_CHANNELS],
+fn evaluate_fixture(
     fixture: &PatchedFixture,
-    profile: &FixtureProfile,
     show: &LightShow,
     t: f32,
     fixture_index: usize,
     fixture_count: usize,
     custom_move: Option<&CustomMovement>,
     custom_fx: Option<&CustomEffect>,
-) {
-    let Some(mode) = profile.mode(fixture.mode_index) else {
-        return;
-    };
-    let start = usize::from(fixture.address).saturating_sub(1);
-    if fixture.address == 0 || start >= UNIVERSE_CHANNELS {
-        return;
-    }
+) -> (f32, f32, Look, f32) {
     let (mut pan, mut tilt) = if let Some(custom) = custom_move {
         custom_movement_pose(
             custom,
@@ -1627,12 +2206,42 @@ fn apply_fixture(
             look = apply_override(look, override_id, t, show.effect_speed, show.bpm, phase);
         }
     }
-
     let master = if show.blackout {
         0.0
     } else {
         show.master.clamp(0.0, 1.0) * fixture.level.clamp(0.0, 1.0)
     };
+    (pan, tilt, look, master)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_fixture(
+    buffer: &mut [u8; UNIVERSE_CHANNELS],
+    fixture: &PatchedFixture,
+    profile: &FixtureProfile,
+    show: &LightShow,
+    t: f32,
+    fixture_index: usize,
+    fixture_count: usize,
+    custom_move: Option<&CustomMovement>,
+    custom_fx: Option<&CustomEffect>,
+) {
+    let Some(mode) = profile.mode(fixture.mode_index) else {
+        return;
+    };
+    let start = usize::from(fixture.address).saturating_sub(1);
+    if fixture.address == 0 || start >= UNIVERSE_CHANNELS {
+        return;
+    }
+    let (pan, tilt, look, master) = evaluate_fixture(
+        fixture,
+        show,
+        t,
+        fixture_index,
+        fixture_count,
+        custom_move,
+        custom_fx,
+    );
     let has_dimmer = mode
         .channels
         .iter()
@@ -1961,6 +2570,54 @@ impl LightShowController {
             .collect()
     }
 
+    /// Estado visual instantáneo de todos los fixtures para el visualizador 3D.
+    /// Funciona aunque la salida Art-Net esté desactivada para programar shows offline.
+    #[must_use]
+    pub fn live_fixture_states(&self, now: Instant) -> Vec<FixtureVisualState> {
+        let t = now.duration_since(self.started).as_secs_f32();
+        let fixture_count = self.show.fixtures.len();
+        self.show
+            .fixtures
+            .iter()
+            .enumerate()
+            .map(|(fixture_index, fixture)| {
+                let category = self
+                    .show
+                    .profile_for(&self.builtins, &fixture.profile_id)
+                    .map_or_else(|| "Moving Head".to_owned(), |p| p.category.clone());
+                let custom_move = self.show.custom_movement(&fixture.movement);
+                let custom_fx = self.show.custom_effect(&fixture.effect);
+                let (pan, tilt, look, master) = evaluate_fixture(
+                    fixture,
+                    &self.show,
+                    t,
+                    fixture_index,
+                    fixture_count,
+                    custom_move,
+                    custom_fx,
+                );
+                let dimmer = (look.dimmer * master).clamp(0.0, 1.0);
+                FixtureVisualState {
+                    id: fixture.id.clone(),
+                    name: fixture.name.clone(),
+                    category,
+                    group: fixture.group.clone(),
+                    address: fixture.address,
+                    pan,
+                    tilt,
+                    r: look.r,
+                    g: look.g,
+                    b: look.b,
+                    w: look.w,
+                    dimmer,
+                    strobe: look.strobe,
+                    movement: fixture.movement.clone(),
+                    effect: fixture.effect.clone(),
+                }
+            })
+            .collect()
+    }
+
     /// Calcula los 512 canales de cada universo en el instante actual.
     #[must_use]
     pub fn compute_universes(&self, now: Instant) -> Vec<[u8; UNIVERSE_CHANNELS]> {
@@ -2243,5 +2900,54 @@ mod tests {
         assert!(frames[0][0] > 0, "dimmer activo");
         assert!(frames[0][1] > 0, "strobe propio activo");
         assert!(frames[0][2] > 0, "color rojo propio activo");
+    }
+
+    #[test]
+    fn live_fixture_states_preserves_order_and_blackout() {
+        let mut show = LightShow {
+            output_enabled: false,
+            ..LightShow::default()
+        };
+        show.fixtures.push(PatchedFixture {
+            id: "f-a".to_owned(),
+            name: "Beam Izq".to_owned(),
+            profile_id: "builtin:beam16".to_owned(),
+            mode_index: 0,
+            universe_id: "u1".to_owned(),
+            address: 1,
+            group: "Truss".to_owned(),
+            movement: "mov.fan_out".to_owned(),
+            effect: "fx.red".to_owned(),
+            invert_pan: false,
+            invert_tilt: false,
+            level: 1.0,
+        });
+        show.fixtures.push(PatchedFixture {
+            id: "f-b".to_owned(),
+            name: "Beam Der".to_owned(),
+            profile_id: "builtin:beam16".to_owned(),
+            mode_index: 0,
+            universe_id: "u1".to_owned(),
+            address: 17,
+            group: "Truss".to_owned(),
+            movement: "mov.fan_out".to_owned(),
+            effect: "fx.blue".to_owned(),
+            invert_pan: false,
+            invert_tilt: false,
+            level: 1.0,
+        });
+        let mut controller = LightShowController::new(show, None);
+        let now = Instant::now() + Duration::from_millis(200);
+        let states = controller.live_fixture_states(now);
+        assert_eq!(states.len(), 2);
+        assert_eq!(states[0].id, "f-a");
+        assert_eq!(states[1].id, "f-b");
+        assert!(states[0].r > 0 && states[0].dimmer > 0.5);
+        assert!(states[1].b > 0 && states[1].dimmer > 0.5);
+
+        controller.set_controls(1.0, true, false, 120.0, 1.0, 1.0, 1.0);
+        let black = controller.live_fixture_states(now);
+        assert_eq!(black[0].dimmer, 0.0);
+        assert_eq!(black[1].dimmer, 0.0);
     }
 }

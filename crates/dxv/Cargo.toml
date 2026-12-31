@@ -10,5 +10,8 @@ publish = false
 workspace = true
 
 [dependencies]
+bytemuck = "1"
 log.workspace = true
+pollster = "1"
 rayon.workspace = true
+wgpu = "30"
