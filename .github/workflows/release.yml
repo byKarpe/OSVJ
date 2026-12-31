@@ -34,14 +34,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             rpm \
-            libssl-dev \
             libasound2-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
             cmake
 
       - name: Toolchain Rust
@@ -86,10 +89,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-latest
             arch: aarch64
             label: Apple Silicon (M1–M4)
-          - runner: macos-13
+          - runner: macos-15-intel
             arch: x86_64
             label: Intel x64
     runs-on: ${{ matrix.runner }}
