@@ -1940,7 +1940,7 @@
                         }}
                       >
                         <option value="artnet">Art-Net (Red UDP)</option>
-                        <option value="usb_chauvet">Chauvet DJ Xpress USB (efk_hardware.dll)</option>
+                        <option value="usb_chauvet">Chauvet DJ Xpress USB (Win / Mac / Linux)</option>
                         <option value="usb_enttec_pro">ENTTEC DMX USB Pro / DMXking</option>
                         <option value="usb_open_dmx">Open DMX USB / FTDI RS-485</option>
                       </select>
@@ -1964,7 +1964,7 @@
                         <span>Driver ShowXpress</span>
                         <span class="chip" class:green={!!chauvetXpress?.available} class:yellow={!chauvetXpress?.available}>
                           {chauvetXpress?.available
-                            ? chauvetXpress.interfaces || 'efk_hardware.dll listo'
+                            ? chauvetXpress.interfaces || 'Driver efk_hardware listo'
                             : 'Instalá ShowXpress'}
                         </span>
                       </div>
@@ -2056,7 +2056,7 @@
             </div>
             {#if show.universes.some((u) => u.transport === 'usb_chauvet')}
               <p class="hint" style="margin-top:8px;">
-                Chauvet DJ Xpress: OSVJ carga dinámicamente <code>efk_hardware.dll</code> desde tu instalación de Chauvet ShowXpress (sin necesidad de tener ShowXpress abierto) para enviar DMX512 directo por WinUSB / FTDI a Xpress 100, 512, 512S y 512 Plus.
+                Chauvet DJ Xpress (Windows, macOS y Linux): OSVJ carga dinámicamente <code>efk_hardware.dll</code> / <code>efk_hardware.dylib</code> / <code>efk_hardware.so</code> desde tu instalación de Chauvet ShowXpress (o <code>OSVJ_SHOWXPRESS_DIR</code>) sin necesidad de tener ShowXpress abierto, para enviar DMX512 directo a Xpress 100, 512, 512S y 512 Plus.
               </p>
             {/if}
           </div>
