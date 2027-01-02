@@ -128,9 +128,9 @@ fn candidate_dll_paths() -> Vec<PathBuf> {
     {
         for env_var in ["NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5"] {
             if let Ok(dir) = std::env::var(env_var) {
-                paths.push(PathBuf::from(dir).join("libndi.so.6"));
-                paths.push(PathBuf::from(dir).join("libndi.so.5"));
-                paths.push(PathBuf::from(dir).join("libndi.so"));
+                paths.push(PathBuf::from(&dir).join("libndi.so.6"));
+                paths.push(PathBuf::from(&dir).join("libndi.so.5"));
+                paths.push(PathBuf::from(&dir).join("libndi.so"));
             }
         }
         paths.push(PathBuf::from("/usr/local/lib/libndi.so.6"));
