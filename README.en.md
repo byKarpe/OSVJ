@@ -1,180 +1,110 @@
-# OpenSource VJ — OSVJ
+# OpenSource VJ · OSVJ (v1.2.0)
 
-[Español](README.md) | **English**
+[Español](README.md) | **English** | [Download v1.2.0](https://github.com/byKarpe/OSVJ/releases/tag/v1.2.0) | [Changelog](CHANGELOG.md)
 
-**Live VJ audiovisual mixer** with a **Rust** engine and a new **modern macOS-style** desktop interface built with **Tauri 2 + Svelte 5 + TypeScript**.
+> **The free, open-source Swiss Army knife for live audiovisual production:** GPU-accelerated **DXV3** VJ video mixing, **LED wall shape builder & slice mapping**, **3D DMX Stage Designer & LightShow console** (Art-Net + **Chauvet DJ Xpress USB** + ENTTEC / FTDI), native **Akai & Launchpad MIDI**, **USB-HDMI capture cards**, **NDI**, **RTMP**, and **wireless mobile camera (iPhone Web + Android app)** — powered by **Rust + Tauri 2 + Svelte 5**.
 
+![Version](https://img.shields.io/badge/Release-v1.2.0-8b5cf6)
 ![Rust](https://img.shields.io/badge/Rust-1.100+-000000?logo=rust&logoColor=white)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte&logoColor=white)
-![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
+![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/osvj/)
 [![Rustyard crew: Deckhand](https://rustyard.store/crew/deckhand.svg)](https://github.com/rustyardorg/rustyard/pulls?q=is%3Apr+is%3Amerged+author%3AbyKarpe)
 
-Independent project: it contains no third-party code, assets or formats and does not seek binary compatibility with any commercial product.
+*Independent, 100% free and open-source project (**MIT License**) in active development. Contains no proprietary third-party code or assets.*
 
-| Preload splash with cache | Unified studio | Mapping with test card |
+---
+
+## Real Screenshots
+
+![OSVJ — VJ Studio Mode](docs/images/osvj-v1.0-beta-studio.png)
+
+| Mode Selector (VJ Studio & LightShow 3D DMX) | Output Slice Mapping & Test Card |
+| :---: | :---: |
+| ![Mode Selector](docs/images/osvj-v1.0-beta-real.png) | ![Mapping](docs/images/mapeo.png) |
+
+---
+
+## Quick Download (Windows, Linux & macOS)
+
+Grab the latest release from [**GitHub Releases (v1.2.0)**](https://github.com/byKarpe/OSVJ/releases/tag/v1.2.0) or install via **[Rustyard](https://rustyard.store/apps/osvj/)**:
+
+| Platform | Package | Notes |
 | --- | --- | --- |
-| ![Splash](docs/images/splash.png) | ![Studio](docs/images/estudio.png) | ![Mapping](docs/images/mapeo.png) |
+| **Windows (x64)** | `OSVJ-1.2.0-win64.zip` | Portable ZIP — unzip and run `OSVJ.exe` |
+| **Linux (Ubuntu / Debian)** | `*.deb` | Standard Debian/Ubuntu installer |
+| **Linux (Fedora / RHEL)** | `*.rpm` | Standard RPM package |
+| **Linux (Universal)** | `*.AppImage` | Portable Linux AppImage |
+| **macOS (Apple Silicon M1–M4)** | `OSVJ-1.2.0-macos-aarch64.dmg` | Native ARM64 disk image |
+| **macOS (Intel x64)** | `OSVJ-1.2.0-macos-x86_64.dmg` | Native x86_64 disk image |
 
-## Two experiences, one project
+---
 
-| | **OSVJ Desktop UI** (`desktop/`) | **OSVJ Classic** (`crates/app-shell/`) |
-| --- | --- | --- |
-| Interface | Tauri 2 + Svelte 5 + TypeScript | eframe / egui |
-| Style | Dark indigo/violet glass, animations, splash | Mac Seamless theme |
-| Status | **v0.12 — modern base** | **v0.7 — complete engine** |
-| VJ session | Library, monitors, 8-column × 4-layer launcher, "Now playing", inspector | GPU composition, audio, effects, outputs, recording, MIDI/OSC/DMX |
+## Complete Feature Showcase (v1.2.0)
 
-### What's new in v0.12
+### 1. GPU-Accelerated DXV3 Engine (Zero-Stutter Encoding & Playback)
+- **GPU Compute Shader DXV3 Encoder (`wgpu 30` / WGSL):** Compresses **BC1 (DXT1)** and **BC3 (DXT5 with alpha)** blocks in parallel directly on your GPU, paired with hardware decoding (`-hwaccel auto`).
+- **Native WebGL2 DXV3 Player (S3TC + RGBA fallback):** Direct binary IPC from Rust to WebGL2 across **LIVE**, **LIVE OUTPUTS**, **HDMI / Virtual Output**, and **PREVIEW** monitors.
+- **Auto-Indexing & Real-Time Progress Bar:** Saves `*_dxv3.mov` next to your original clip, refreshes your media browser automatically, and displays live percentage (`0%–100%`), encoding FPS, and active GPU name.
 
-- **English / Español interface:** language selector (`ES | EN`) in the top bar, system-language detection on first launch, and persisted preference. Available in both OSVJ Desktop and OSVJ Classic. The UI and READMEs are fully bilingual.
-- **Mode selector after splash:** once preloading finishes the app asks whether to enter **Studio Mode** (video, mapping, DXV3) or **LightShow Mode** (live DMX console). You can switch modes from the top bar or menu.
-- **LightShow Mode (first version):**
-  - configurable DMX universes with multi-universe 512-channel Art-Net output;
-  - fixture patching with profile, mode, universe, address and group;
-  - built-in catalog of generic profiles (Beam, Wash, Spot, PAR, Strobe, Dimmer, LED Bar);
-  - **Open Fixture Library** online search with local cache and import of real brands/models;
-  - fixture creator with ordered channels and DMX functions;
-  - pad console: movements and effects/colors applied to selected fixtures or groups;
-  - **movement and effect builder:** create custom movements (circle, oval, square, triangle, diamond, infinity, side by side, zigzag, with size, speed, offset and mirror) and effects combining colors, color mode (fixed, steps, transition, rainbow) and intensity (pulse, breathe, blink, strobe); saved to the launchpad as custom pads;
-  - **Blend effects** button with temporary layer: hold a pad (for example Strobe) to overlay it and release to return automatically to the base effect.
-- **Unified studio:** thumbnail library on the left, transport + **LIVE / PREVIEW** monitors + clip launcher in the center, and **Now playing** + selection on the right. Everything in a single window.
-- **Mac Seamless window:** no system title bar, custom traffic lights, continuous background with light halos and glass surfaces.
-- **Preload splash:** checks engine/shaders, reads the library and generates only missing or changed thumbnails, showing progress. Includes **Start without preloading**.
-- **Persistent cache:** disk thumbnails indexed by path + size + modification date + version, and engine/shader cache stamp per app version.
-- **Initial DXV3 prompt:** if there are videos not in GPU-ready format, offers to convert them to DXV3, use them without converting or stop asking. Conversion uses disk cache (`%LOCALAPPDATA%\OSVJ\dxv`), parallel DXT encoding and continues in the background.
-- **Output mapping by slices:** editor with multiple outputs, interactive canvas (drag/resize), source crop, destination in pixels, opacity, softness, rectangle/ellipse with rounding, 4-corner perspective and preview rendered with the same `output-mapping` crate used by the engine. Includes its own **test card** with grid, circles and two dynamic boxes: time + screen size, and selected slice name + size, updated when moved or resized.
-- **GitHub updates:** on startup (and from Settings) checks `vX.Y.Z` releases from `byKarpe/OSVJ`, notifies when a newer version exists and offers to download it from GitHub.
-- **Resource monitor:** CPU, RAM, GPU, `ffmpeg` status and target FPS in the footer.
-- **Settings and converter** as glass sliding panels inside the studio, without separate windows.
-- **Real Rust backend:** the frontend consumes the `project-model`, `project-format`, `media-library`, `video-io`, `dxv`, `output-mapping`, `render-graph` and `diagnostics` crates through typed Tauri commands and background tasks (`spawn_blocking`).
+### 2. Live VJ Studio (Resolume Arena-Inspired Workflow)
+- **3 Strict-16:9 Reorderable Monitors:** **LIVE**, **LIVE OUTPUTS** (single output or side-by-side multi-output slice preview), and **PREVIEW**.
+- **Multi-Layer Compositor & Hierarchical Layer Groups:** Per-layer opacity, A/B crossfader, 11 blend modes, Bypass (`B`), Solo (`S`), Eject (`X`), nested groups, and per-layer/per-group slice routing.
+- **Multi-Deck Launcher (`+ Deck`), Beat Quantization (`Off / 1 Beat / 1 Bar / 2 Bars`), and Autopilot (`→` / `🔀`).**
+- **Advanced Clip Transport:** **Normal** and **Piano (Hold)** trigger modes, **Loop / Play Once / Ping-Pong**, **BPM Sync**, **In / Out** trim points, and **4 Cue Points**.
+- **Per-Layer FX Rack, Auto-Transitions, Master Composition FX (`Comp`), and Live Audio-Reactive FFT** (Bass / Mid / High → Zoom Pulse & Brightness Flash).
+- **Built-in Live Sources (`Files` | `Sources`):** 9 real-time procedural generators (Plasma, Rings, Stripes, Checker, Stars, Spiral, Gradient, Solid Color, and **Live Text**).
+- **Customizable & Lockable Live Layout:** 6 Mac Seamless themes, grouped file browser (**Lossless MOV / DXV3** vs **MP4 / Other**), Arena-style clip name preview button, right-click menus, draggable panels/monitors, and **`🔒 Lock Layout`** button for safe live shows.
 
-> The v0.12 interface is the new visual and product base. Real-time GPU compositor wiring, audio/video playback and MIDI/OSC/DMX/recording controls of the full engine are being migrated from `crates/app-shell`; that classic app keeps working 100% meanwhile.
+### 3. LED Wall Shape Builder & Advanced Output Mapping
+- **LED Shape Designer (`LED`):** Real cabinet pitches (`P1.25` to `P10.0`), physical formats (`500×500`, `500×1000`, `600×337.5`, `960×960 mm`), Horizontal/Vertical orientation, **Video Processor Calculator** (NovaStar / Brompton / Colorlight), 1G Ethernet port count (`650,000 px/port`), magnetic cabinet snapping, and signal patching guide.
+- **Output Mapping (HDMI & Virtual Output):** Multi-slice selection via `Shift+Click` or marquee drag, per-slice rotation, true 1:1 base video aspect ratio, and **«Show Layer Over Slices»** full-canvas reframing overlay + per-slice test card.
 
-## Engine and features (OSVJ Classic v0.7)
+### 4. Live Video Inputs & Wireless Mobile Camera
+- **External USB-HDMI Capture Cards:** Elgato, Cam Link, Blackmagic, OBS Virtual Cam, and webcams up to 1080p60.
+- **RTMP (Pull & Local Push Server) + RTSP / SRT / HLS** low-latency streaming inputs.
+- **Local Network NDI:** Dynamic runtime loading of `Processing.NDI.Lib.x64.dll` (when NDI Tools is installed).
+- **Wi-Fi Mobile Camera (iPhone Web App + Android Native App):** Embedded HTTPS server with **100% offline SVG QR code**, WebRTC P2P + automatic firewall-proof **WebSocket Direct** fallback, plus native Kotlin/CameraX Android project (`mobile/android-cam/`).
+- **Empty Cell Input Slots:** Right-click any empty clip cell to reserve an external input slot and assign live sources on the fly.
 
-- **GPU composition (`wgpu`)** with 13 blend modes, opacity, transforms and direct presentation in window and outputs.
-- **Native DXV3 on GPU:** `.mov` demuxer, native DXT decoder and compressed BC1/BC3 textures; DXV3 conversion with `ffmpeg` and a queue that pauses during playback or recording.
-- **Video and media:** streaming `ffmpeg` playback, PNG/JPEG/WebP/BMP, animated GIF, image sequences, audio (MP3, WAV, FLAC, OGG, M4A) and 9 procedural generators.
-- **Layers and effects:** opacity, A/B crossfader, masks, curved transitions, BPM-synced LFO, autopilot and 13 effects plus declarative plugins.
-- **Outputs and recording:** multiple outputs with slices, perspective correction, LED screen shapes, blackout and H.264 MP4 recording.
-- **Live control:** MIDI with MIDI learn, OSC over UDP and Art-Net/DMX.
-- **Project:** versioned `.osvj` format, atomic save, autosave and `OSVJ.exe --selftest`.
+### 5. Native MIDI Control (Akai & Launchpad)
+- **Native Akai Profiles** (`APC Mini / mk2`, `APC40 / mkII`, `LPD8 / MPK Mini`) and **Generic 8×8 Launchpad** (Programmer/MK2 & Classic XY) with **LED Pad Feedback** and full **MIDI Learn** in both Studio and LightShow modes.
 
-## Getting started with the new interface (v0.12)
+### 6. LightShow 3D Stage Designer & Multi-Protocol DMX (Art-Net + USB DMX)
+- **Interactive 3D Stage Designer (`Escenario 3D`):**
+  - **Metric Truss Builder (Optional & Configurable):** Configure horizontal truss bridges, vertical towers/totems, 3D arches, or DJ booths in **real meters** (length, height, X/Z position, Y rotation) before adding them, with quick presets (`Club 8m`, `Festival`, `Chauvet Totems`, `Empty`).
+  - **Drag-and-Drop Fixtures:** Drag patched fixtures straight onto the 3D stage with magnetic **Snap-to-Truss**, or drag placed lights anywhere in 3D space.
+  - **Right-Click DMX Context Menu on Any 3D Light:** Instantly edit **DMX Universe**, **DMX Address** (`1–512` + auto **Free** slot finder), **Group**, **Invert Pan/Tilt**, **3D Mount** (Hanging / Floor / Totem), and fine `X / Y / Z` coordinates.
+- **Multi-Universe Output — Art-Net + USB DMX:**
+  - **Chauvet DJ Xpress USB (`efk_hardware.dll`):** Dynamic runtime bridge for **Chauvet DJ Xpress 100 / 512 / 512S / 512 Plus / 1024** (uses ShowXpress's installed `efk_hardware.dll` via WinUSB/FTDI without requiring ShowXpress open, supporting up to 16 universes).
+  - **ENTTEC DMX USB Pro / DMXking ultraDMX** (`0x7E 0x06 ... 0xE7` framing).
+  - **ENTTEC Open DMX USB / FTDI RS-485** (250,000 baud 8N2 with hardware BREAK + MAB).
+  - **Art-Net UDP Multi-Universe** (512 channels per universe).
+- **34 Built-in Fixtures + Open Fixture Library + Club & Chauvet Presets:** Includes 10 **Chauvet DJ / Chauvet Pro** fixtures (Intimidator Spot 260/375Z/160 ILS, Beam 140SR, GigBAR Move+ILS, SlimPAR Pro H RGBAW+UV, COLORband PiX-M, Hurricane Haze 4D, Rogue R2X Wash, Maverick MK2 Spot), real **Amber** & **UV** channel output, **Totem Mode / ILS Sync** presets, **Cue List** synced to BPM, **Override Buttons**, **Freeze**, **TAP BPM**, and **Submasters**.
 
-Requirements: **Node.js 20+**, **Rust 1.85+** (the repo pins `1.100.0` in `rust-toolchain.toml`) and **WebView2** (included in Windows 11).
+---
+
+## Build from Source
+
+Requirements: **Node.js 22+**, **Rust 1.85+** (`rust-toolchain.toml` pins `1.100.0`).
 
 ```powershell
 cd desktop
 npm install
-npm run tauri dev
+npm run tauri dev               # development mode
+npx tauri build --no-bundle     # release build
 ```
 
-Build the executable:
+### Verification
 
 ```powershell
-cd desktop
-npx tauri build --debug --no-bundle   # development
-npx tauri build --no-bundle           # release
-```
-
-The binary is written to `desktop/src-tauri/target/<profile>/osvj-desktop.exe`.
-
-### Publishing an update (GitHub Releases)
-
-The interface checks `https://api.github.com/repos/byKarpe/OSVJ/releases` and only considers **non-prerelease** releases whose tag is semantic `vX.Y.Z` (for example `v0.12.0`). To publish a new version:
-
-1. Bump the version in `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json` and `desktop/package.json`.
-2. Build with `npx tauri build --no-bundle` (or the appropriate packaging).
-3. Create a new GitHub release with tag `vX.Y.Z`, not marked "pre-release", and attach the executable or portable ZIP.
-4. Optional: add change notes to the release description; the app shows them in the update notice.
-
-The app notifies with **Download**, **Later** and **Don't notify about this version** options; downloads open in the browser from the release page.
-
-## Getting started with OSVJ Classic (v0.7)
-
-```powershell
-cargo run -p osvj-app-shell                  # opens the egui interface
-cargo run -p osvj-app-shell -- --selftest    # headless self-test
-```
-
-Build the distribution executable:
-
-```powershell
-cargo build --release -p osvj-app-shell
-Copy-Item target\release\OSVJ.exe dist\OSVJ.exe
-```
-
-`ffmpeg` is optional and is not bundled in releases: `packaging/AVISO-ffmpeg.txt` documents the recommended build, its origin and its SHA-256. OSVJ only runs an `ffmpeg` whose SHA-256 matches (for example in `%LOCALAPPDATA%\OSVJ\ffmpeg\ffmpeg.exe`); to use another build set `OSVJ_FFMPEG` and `OSVJ_ALLOW_CUSTOM_FFMPEG=1`. Media paths are restricted to your home folder and folders authorized through the native picker.
-
-## Repository structure
-
-```text
-crates/
-  app-shell/       classic egui app: state, engine and UI; also exposes the legacy CLI
-  dxv/             DXV3 encoder, player and minimal QuickTime muxer
-  project-model/   composition, layers, clips, effects, outputs and slices
-  project-format/  versioned schema, atomic save and autosave
-  media-library/   generators, images, GIF, sequences and thumbnails
-  transport/       monotonic clock, BPM, beat/bar and quantization
-  video-io/        native DXV3 playback and streaming ffmpeg video
-  render-graph/    RGBA Frame, layer mixing and scaling
-  effects/         native frame effects
-  output-mapping/  slices, canvases and test pattern
-  diagnostics/     logs, autosave and data paths
-  audio-engine/    audio playback and spectrum analysis (FFT)
-  control-midi/    MIDI input (midir)
-  control-osc/     OSC server over UDP
-  dmx/             Art-Net/DMX output
-  recording/       MP4 recording via ffmpeg
-  plugin-api/      declarative plugin contract
-desktop/
-  src/             Svelte 5 + TypeScript (unified studio, splash, panels, i18n)
-  src-tauri/       Tauri/Rust backend connected to the engine crates
-docs/              specification, architecture, quick start, control and feature matrix
-scripts/           architecture checks and UI tests
-.github/workflows/ CI for format, clippy, tests and licenses
-```
-
-## Verification
-
-```powershell
-cargo check  --workspace
-cargo test   --workspace
+cargo fmt --all -- --check
+cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt    --all -- --check
-.\scripts\check-architecture.ps1
-
-cd desktop
-npm run build
-cargo check --manifest-path src-tauri/Cargo.toml
+cd desktop && npm run check && npm run build
 ```
-
-Dependency rules in `docs/ARCHITECTURE.md`; performance budget and measurement method in `docs/PERF-BUDGET.md`.
-
-## Documentation
-
-| Document | Purpose |
-| --- | --- |
-| `docs/QUICKSTART.md` | Step-by-step usage guide, shortcuts and troubleshooting |
-| `docs/CONTROL.md` | MIDI map, OSC addresses, DMX channels, recording and plugins |
-| `docs/SPEC.md` | Product contract: platform, model, real time, criteria |
-| `docs/ARCHITECTURE.md` | Layers, allowed dependencies, threads and isolation |
-| `docs/FUNCTION-MATRIX.md` | What goes into each version and what is deferred |
-| `docs/USER-CASES.md` | Verifiable user cases |
-| `docs/PERF-BUDGET.md` | Frame/audio budget and measurement method |
-| `docs/CRATE-DECISIONS.md` | Dependencies, licenses and decision log |
-
-## Conventions
-
-- Product documentation and interface in Spanish and English; code identifiers and comments in English where appropriate.
-- `rustfmt` and `clippy -D warnings` without local exceptions; `allow` attributes are justified in place.
-- Isolated and commented `unsafe`.
-- A project schema change bumps `schema_version` and adds its migration with a fixture.
-- No third-party test media in the repository: synthetic fixtures are generated.
 
 ## License
 
-**Open Source** project published under the **MIT** license. See [`LICENSE`](LICENSE).
+**Open Source** under the **MIT** license. See [`LICENSE`](LICENSE).

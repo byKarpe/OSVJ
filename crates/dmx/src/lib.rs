@@ -16,7 +16,9 @@
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
+pub mod chauvet_xpress;
 pub mod lightshow;
+pub mod usb_dmx;
 
 /// Canales DMX que ocupa el producto dentro del universo.
 pub const CHANNELS: usize = 16;

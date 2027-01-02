@@ -2,6 +2,17 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import StageVisualizer3D from './StageVisualizer3D.svelte';
+  import {
+    clampCoord,
+    loadStageDesign,
+    presetStageDesign,
+    saveStageDesign,
+    type FixtureMount,
+    type FixturePlacement,
+    type StageDesign,
+    type StageTruss,
+    type TrussKind,
+  } from './stage3dModel';
   import { midiEngine, type MidiAction, type MidiEngineSnapshot } from './midi';
   import MidiModal from './MidiModal.svelte';
 
@@ -28,7 +39,24 @@
     name: string;
     artnet_universe: number;
     target: string;
+    transport?: string;
+    usb_port?: string;
     enabled: boolean;
+  }
+  interface UsbDmxDeviceInfo {
+    port_name: string;
+    label: string;
+    recommended_protocol: string;
+    vid: number | null;
+    pid: number | null;
+    manufacturer: string | null;
+    product: string | null;
+  }
+  interface ChauvetXpressStatus {
+    available: boolean;
+    dll_path: string | null;
+    interfaces: string;
+    message: string;
   }
   interface PatchedFixture {
     id: string;
@@ -97,6 +125,8 @@
     name: string;
     artnet_universe: number;
     target: string;
+    transport: string;
+    usb_port: string;
     enabled: boolean;
     sent: number;
     error: string | null;
@@ -119,7 +149,7 @@
 
   let { onSwitchMode }: { onSwitchMode: () => void } = $props();
 
-  type Tab = 'pads' | 'cues' | 'fixtures' | 'catalog' | 'creator';
+  type Tab = 'pads' | 'cues' | 'stage3d' | 'fixtures' | 'catalog' | 'creator';
 
   interface LightCue {
     id: string;
@@ -176,6 +206,199 @@
   let cueStepBeats = $state(8);
   let activeCueIndex = $state<number | null>(null);
   let toast = $state<string | null>(null);
+
+  // --- USB DMX (Chauvet DJ Xpress / ENTTEC / FTDI) ---
+  let usbDevices = $state<UsbDmxDeviceInfo[]>([]);
+  let chauvetXpress = $state<ChauvetXpressStatus | null>(null);
+  let usbScanning = $state(false);
+
+  async function refreshUsbDevices(notify = false) {
+    usbScanning = true;
+    try {
+      const [devs, xpress] = await Promise.all([
+        invoke<UsbDmxDeviceInfo[]>('lightshow_list_usb_dmx'),
+        invoke<ChauvetXpressStatus>('lightshow_chauvet_xpress_status'),
+      ]);
+      usbDevices = devs;
+      chauvetXpress = xpress;
+      if (notify) {
+        const parts: string[] = [];
+        if (xpress.available) {
+          parts.push(
+            xpress.interfaces
+              ? `Chauvet Xpress: ${xpress.interfaces}`
+              : 'Driver Chauvet ShowXpress (efk_hardware.dll) listo',
+          );
+        }
+        if (devs.length > 0) parts.push(`${devs.length} puerto(s) USB/COM`);
+        showToast(
+          parts.length > 0
+            ? parts.join(' · ')
+            : 'No se detectaron interfaces USB DMX ni ShowXpress',
+        );
+      }
+    } catch (err) {
+      if (notify) showToast(`Error buscando USB DMX: ${String(err)}`);
+    } finally {
+      usbScanning = false;
+    }
+  }
+
+  function isUsbTransport(transport?: string): boolean {
+    return (
+      transport === 'usb_chauvet' ||
+      transport === 'usb_enttec_pro' ||
+      transport === 'usb_open_dmx'
+    );
+  }
+
+  // --- Diseñador de Escenario 3D (Truss por metros + Drag & Drop + Menú contextual DMX) ---
+  let stageDesign = $state<StageDesign>(loadStageDesign());
+  let stageSnap = $state(true);
+  let trussDraft = $state<{
+    name: string;
+    kind: TrussKind;
+    lengthM: number;
+    heightM: number;
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+  }>({
+    name: 'Puente Truss 6m',
+    kind: 'horizontal',
+    lengthM: 6,
+    heightM: 4.2,
+    x: 0,
+    y: 4.2,
+    z: -2.2,
+    rotY: 0,
+  });
+
+  interface FixtureContextMenu {
+    fixtureId: string;
+    x: number;
+    y: number;
+  }
+  let fixtureCtxMenu = $state<FixtureContextMenu | null>(null);
+
+  function updateStageDesign(next: StageDesign) {
+    stageDesign = next;
+    saveStageDesign(next);
+  }
+
+  function addTrussToStage() {
+    const kind = trussDraft.kind;
+    const lengthM = clampCoord(Number(trussDraft.lengthM) || 4, 0.3, 20);
+    const heightM = clampCoord(Number(trussDraft.heightM) || 4, 0.4, 10);
+    const x = clampCoord(Number(trussDraft.x) || 0, -10, 10);
+    const y = kind === 'horizontal' ? heightM : clampCoord(Number(trussDraft.y) || 0, 0, 8);
+    const z = clampCoord(Number(trussDraft.z) || -2.2, -8, 6);
+    const rotY = clampCoord(Number(trussDraft.rotY) || 0, -180, 180);
+    const defaultLabel =
+      kind === 'horizontal'
+        ? `Puente ${lengthM}m`
+        : kind === 'vertical'
+          ? `Tótem ${heightM}m`
+          : kind === 'arch'
+            ? `Arco ${lengthM}m`
+            : `Cabina ${lengthM}m`;
+    const newTruss: StageTruss = {
+      id: `t-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`,
+      name: trussDraft.name.trim() || defaultLabel,
+      kind,
+      lengthM,
+      heightM,
+      x,
+      y,
+      z,
+      rotY,
+    };
+    updateStageDesign({
+      ...stageDesign,
+      trusses: [...stageDesign.trusses, newTruss],
+    });
+    showToast(`Estructura añadida: ${newTruss.name}`);
+  }
+
+  function removeTrussFromStage(trussId: string) {
+    const nextPlacements: Record<string, FixturePlacement> = {};
+    for (const [fid, pl] of Object.entries(stageDesign.placements)) {
+      nextPlacements[fid] = pl.trussId === trussId ? { ...pl, trussId: null } : pl;
+    }
+    updateStageDesign({
+      ...stageDesign,
+      trusses: stageDesign.trusses.filter((t) => t.id !== trussId),
+      placements: nextPlacements,
+    });
+  }
+
+  function applyStagePreset(preset: 'club' | 'festival' | 'totem' | 'empty') {
+    const fresh = presetStageDesign(preset);
+    updateStageDesign({
+      ...fresh,
+      placements: stageDesign.placements,
+    });
+    showToast(`Escenario cargado: ${preset}`);
+  }
+
+  function placeFixtureOnStage(fixtureId: string, placement: FixturePlacement) {
+    updateStageDesign({
+      ...stageDesign,
+      placements: {
+        ...stageDesign.placements,
+        [fixtureId]: placement,
+      },
+    });
+  }
+
+  function clearFixturePlacement(fixtureId: string) {
+    const next = { ...stageDesign.placements };
+    delete next[fixtureId];
+    updateStageDesign({
+      ...stageDesign,
+      placements: next,
+    });
+  }
+
+  function openFixtureContextMenu(fixtureId: string, clientX: number, clientY: number) {
+    const menuW = 300;
+    const menuH = 400;
+    const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, clientX));
+    const y = Math.max(12, Math.min(window.innerHeight - menuH - 12, clientY));
+    fixtureCtxMenu = { fixtureId, x, y };
+  }
+
+  function closeFixtureContextMenu() {
+    fixtureCtxMenu = null;
+  }
+
+  function ctxFixture(): PatchedFixture | null {
+    if (!show || !fixtureCtxMenu) return null;
+    return show.fixtures.find((f) => f.id === fixtureCtxMenu?.fixtureId) ?? null;
+  }
+
+  function ctxPlacement(fixtureId: string): FixturePlacement {
+    const existing = stageDesign.placements[fixtureId];
+    if (existing) return existing;
+    return { x: 0, y: 4.2, z: -2.2, mount: 'hanging', trussId: null };
+  }
+
+  function autoAssignFreeAddress(fixture: PatchedFixture) {
+    if (!show) return;
+    const channels = channelsFor(fixture);
+    // Excluir temporalmente este fixture para buscar hueco libre real
+    const backup = fixture.address;
+    fixture.address = 999;
+    const free = nextFreeAddress(fixture.universe_id, channels);
+    fixture.address = free ?? backup;
+    if (free !== null) {
+      void applyConfig();
+      showToast(`${fixture.name} → dirección libre DMX ${free}`);
+    } else {
+      showToast('No hay huecos libres en este universo');
+    }
+  }
 
   function loadSavedCues(): LightCue[] {
     try {
@@ -805,6 +1028,8 @@
       name: `Universo ${show.universes.length + 1}`,
       artnet_universe: Math.min(32767, maxArtnet + 1),
       target: previous?.target ?? '127.0.0.1',
+      transport: 'artnet',
+      usb_port: '',
       enabled: true,
     });
     void applyConfig();
@@ -1100,6 +1325,7 @@
   onMount(() => {
     void reload();
     void loadOflIndex(false);
+    void refreshUsbDevices(false);
     const unsubMidiState = midiEngine.subscribeState((snap) => {
       midiSnap = snap;
     });
@@ -1138,7 +1364,13 @@
       </svg>
       <span>Cues</span>
     </button>
-    <button class="nav-item" class:active={tab === 'fixtures'} onclick={() => (tab = 'fixtures')} title="Fixtures y universos">
+    <button class="nav-item" class:active={tab === 'stage3d'} onclick={() => (tab = 'stage3d')} title="Diseñador de Escenario 3D: truss por metros, arrastrar luces y menú DMX">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+      </svg>
+      <span>Escenario 3D</span>
+    </button>
+    <button class="nav-item" class:active={tab === 'fixtures'} onclick={() => { tab = 'fixtures'; void refreshUsbDevices(false); }} title="Fixtures y universos Art-Net / USB DMX">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3v5M12 16v5M5 8l4 3M19 8l-4 3M5 17l4-3M19 17l-4-3"/><circle cx="12" cy="12" r="3.5"/>
       </svg>
@@ -1176,7 +1408,7 @@
         <div class="panel ls-topbar">
           <div class="ls-title">
             <h1>LightShow</h1>
-            <p>Consola de luces en vivo · Art-Net multiuniverso</p>
+            <p>Consola de luces en vivo · Art-Net + USB DMX (Chauvet / ENTTEC / FTDI)</p>
           </div>
           <div class="ls-top-controls">
             <label class="ls-control">
@@ -1191,7 +1423,7 @@
             </label>
             <label class="ls-toggle-label">
               <input type="checkbox" bind:checked={show.output_enabled} onchange={pushControls} />
-              Salida Art-Net
+              Salida DMX
             </label>
             <button
               class="pill"
@@ -1234,6 +1466,8 @@
             {frozen}
             blackout={show.blackout}
             onSelectFixture={toggleFixture}
+            onContextMenuFixture={openFixtureContextMenu}
+            {stageDesign}
             compact={tab === 'cues'}
           />
         {/if}
@@ -1485,17 +1719,201 @@
               </div>
             </div>
           </div>
+        {:else if tab === 'stage3d'}
+          <div class="ls-stage3d-layout">
+            <div class="ls-stage3d-side">
+              <div class="panel ls-panel">
+                <div class="ls-section-head">
+                  <div>
+                    <strong>Truss por metros (Opcional)</strong>
+                    <small>Configurá tipo, metros y altura antes de añadirlo al escenario</small>
+                  </div>
+                </div>
+                <div class="actions-row" style="flex-wrap:wrap; margin-bottom:8px;">
+                  <button class="mini-pill" onclick={() => applyStagePreset('club')}>Club 8m</button>
+                  <button class="mini-pill" onclick={() => applyStagePreset('festival')}>Festival</button>
+                  <button class="mini-pill" onclick={() => applyStagePreset('totem')}>Tótems Chauvet</button>
+                  <button class="mini-pill" onclick={() => applyStagePreset('empty')}>Vacío</button>
+                </div>
+                <div class="ls-truss-form">
+                  <label class="map-field">
+                    <span>Tipo de estructura</span>
+                    <select
+                      class="map-select"
+                      bind:value={trussDraft.kind}
+                      onchange={() => {
+                        if (trussDraft.kind === 'horizontal') {
+                          trussDraft.name = `Puente ${trussDraft.lengthM}m`;
+                          trussDraft.heightM = 4.2;
+                        } else if (trussDraft.kind === 'vertical') {
+                          trussDraft.name = `Tótem ${trussDraft.heightM}m`;
+                          trussDraft.lengthM = 0.35;
+                          trussDraft.heightM = 2.5;
+                          trussDraft.y = 0;
+                        } else if (trussDraft.kind === 'arch') {
+                          trussDraft.name = `Arco ${trussDraft.lengthM}m`;
+                          trussDraft.lengthM = 8;
+                          trussDraft.heightM = 4.6;
+                          trussDraft.y = 0;
+                        } else {
+                          trussDraft.name = 'Cabina DJ';
+                          trussDraft.lengthM = 3.2;
+                          trussDraft.heightM = 1.1;
+                          trussDraft.y = 0;
+                        }
+                      }}
+                    >
+                      <option value="horizontal">Puente Truss horizontal</option>
+                      <option value="vertical">Torre / Tótem vertical</option>
+                      <option value="arch">Arco 3D</option>
+                      <option value="booth">Cabina DJ / Tarima</option>
+                    </select>
+                  </label>
+                  <label class="map-field">
+                    <span>Nombre</span>
+                    <input class="map-input" bind:value={trussDraft.name} placeholder="Puente 8m" />
+                  </label>
+                  <div class="ls-truss-grid-2">
+                    <label class="map-field">
+                      <span>{trussDraft.kind === 'vertical' ? 'Ancho (m)' : 'Largo (m)'}</span>
+                      <input class="num-input" type="number" min="0.3" max="20" step="0.5" bind:value={trussDraft.lengthM} />
+                    </label>
+                    <label class="map-field">
+                      <span>Altura (m)</span>
+                      <input class="num-input" type="number" min="0.4" max="10" step="0.2" bind:value={trussDraft.heightM} />
+                    </label>
+                  </div>
+                  <div class="ls-truss-grid-3">
+                    <label class="map-field">
+                      <span>X (m)</span>
+                      <input class="num-input" type="number" min="-10" max="10" step="0.5" bind:value={trussDraft.x} />
+                    </label>
+                    <label class="map-field">
+                      <span>Prof. Z (m)</span>
+                      <input class="num-input" type="number" min="-8" max="6" step="0.5" bind:value={trussDraft.z} />
+                    </label>
+                    <label class="map-field">
+                      <span>Giro Y (°)</span>
+                      <input class="num-input" type="number" min="-180" max="180" step="15" bind:value={trussDraft.rotY} />
+                    </label>
+                  </div>
+                  <div class="actions-row" style="justify-content:space-between; margin-top:4px;">
+                    <label class="map-check">
+                      <input type="checkbox" bind:checked={stageSnap} />
+                      Imán a Truss
+                    </label>
+                    <button class="btn-primary small" onclick={addTrussToStage}>+ Añadir Truss</button>
+                  </div>
+                </div>
+
+                {#if stageDesign.trusses.length > 0}
+                  <div class="ls-truss-list">
+                    {#each stageDesign.trusses as truss (truss.id)}
+                      <div class="ls-truss-item">
+                        <div>
+                          <strong>{truss.name}</strong>
+                          <small>
+                            {truss.kind === 'vertical'
+                              ? `H ${truss.heightM.toFixed(1)}m · X ${truss.x.toFixed(1)}m · Z ${truss.z.toFixed(1)}m`
+                              : `${truss.lengthM.toFixed(1)}m · H ${truss.heightM.toFixed(1)}m · Z ${truss.z.toFixed(1)}m`}
+                          </small>
+                        </div>
+                        <button class="mini-btn danger" onclick={() => removeTrussFromStage(truss.id)} title="Quitar estructura">×</button>
+                      </div>
+                    {/each}
+                  </div>
+                {:else}
+                  <p class="hint" style="margin-top:6px;">Sin trusses añadidos (opcional). Podés colocar luces directo en el piso o en altura libre.</p>
+                {/if}
+              </div>
+
+              <div class="panel ls-panel">
+                <div class="ls-section-head">
+                  <div>
+                    <strong>Fixtures parcheados</strong>
+                    <small>Arrastrá al escenario 3D · Clic derecho para Universo/DMX</small>
+                  </div>
+                  <button class="pill ghost" onclick={() => (tab = 'fixtures')}>+ Parchear</button>
+                </div>
+                {#if show.fixtures.length === 0}
+                  <div class="ls-empty">
+                    No hay fixtures creados todavía. Crealos en
+                    <button class="ls-link" onclick={() => (tab = 'fixtures')}>Fixtures</button>
+                    o en
+                    <button class="ls-link" onclick={() => { tab = 'catalog'; void loadOflIndex(false); }}>Catálogo</button>.
+                  </div>
+                {:else}
+                  <div class="ls-draggable-fixtures">
+                    {#each show.fixtures as fixture, fIdx (fixture.id)}
+                      {@const placed = !!stageDesign.placements[fixture.id]}
+                      {@const uniIdx = show.universes.findIndex((u) => u.id === fixture.universe_id)}
+                      <div
+                        class="ls-drag-fixture"
+                        class:placed
+                        draggable="true"
+                        role="button"
+                        tabindex="0"
+                        ondragstart={(e) => {
+                          e.dataTransfer?.setData('application/x-osvj-fixture', fixture.id);
+                          e.dataTransfer?.setData('text/plain', fixture.id);
+                          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        oncontextmenu={(e) => {
+                          e.preventDefault();
+                          openFixtureContextMenu(fixture.id, e.clientX, e.clientY);
+                        }}
+                        onclick={() => toggleFixture(fixture.id)}
+                        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggleFixture(fixture.id); }}
+                      >
+                        <div class="ls-drag-fixture-main">
+                          <span class="ls-order-num">#{fIdx + 1}</span>
+                          <div>
+                            <strong>{fixture.name}</strong>
+                            <small>U{uniIdx >= 0 ? uniIdx + 1 : 1} · DMX {fixture.address} ({channelsFor(fixture)}ch)</small>
+                          </div>
+                        </div>
+                        <span class="chip" class:green={placed} class:purple={!placed}>
+                          {placed ? 'Ubicada' : 'Auto'}
+                        </span>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            </div>
+
+            <div class="ls-stage3d-main">
+              <StageVisualizer3D
+                selectedIds={show.selected_fixture_ids}
+                {frozen}
+                blackout={show.blackout}
+                onSelectFixture={toggleFixture}
+                {stageDesign}
+                designerMode={true}
+                snapEnabled={stageSnap}
+                onDropFixture={placeFixtureOnStage}
+                onMoveFixture={placeFixtureOnStage}
+                onContextMenuFixture={openFixtureContextMenu}
+              />
+            </div>
+          </div>
         {:else if tab === 'fixtures'}
           <div class="panel ls-panel">
             <div class="ls-section-head">
               <div>
-                <strong>Universos DMX</strong>
-                <small>Art-Net multiuniverso · 512 canales por universo</small>
+                <strong>Universos DMX (Art-Net + USB DMX)</strong>
+                <small>512 canales por universo · Soporta Art-Net UDP, Chauvet USB DMX, ENTTEC DMX USB Pro y Open DMX / FTDI</small>
               </div>
-              <button class="pill" onclick={addUniverse}>Añadir universo</button>
+              <div class="actions-row">
+                <button class="pill ghost" onclick={() => void refreshUsbDevices(true)} disabled={usbScanning}>
+                  {usbScanning ? 'Buscando USB…' : 'Detectar USB DMX'}
+                </button>
+                <button class="pill" onclick={addUniverse}>Añadir universo</button>
+              </div>
             </div>
             <div class="ls-universe-list">
               {#each show.universes as universe, index (universe.id)}
+                {@const isUsb = isUsbTransport(universe.transport)}
                 <div class="ls-universe-card">
                   <div class="ls-universe-head">
                     <span class="chip purple">U{index + 1}</span>
@@ -1508,28 +1926,103 @@
                   </div>
                   <div class="ls-universe-fields">
                     <label class="map-field">
-                      <span>Universo Art-Net</span>
-                      <input
-                        class="num-input"
-                        type="number"
-                        min="0"
-                        max="32767"
-                        value={universe.artnet_universe}
+                      <span>Salida / Protocolo</span>
+                      <select
+                        class="map-select"
+                        value={universe.transport ?? 'artnet'}
                         onchange={(event) => {
-                          universe.artnet_universe = Math.max(0, Math.min(32767, Number(event.currentTarget.value) || 0));
+                          const nextTransport = event.currentTarget.value;
+                          universe.transport = nextTransport;
+                          if (isUsbTransport(nextTransport) && !universe.usb_port && usbDevices.length > 0) {
+                            universe.usb_port = usbDevices[0].port_name;
+                          }
                           void applyConfig();
                         }}
-                      />
+                      >
+                        <option value="artnet">Art-Net (Red UDP)</option>
+                        <option value="usb_chauvet">Chauvet DJ Xpress USB (efk_hardware.dll)</option>
+                        <option value="usb_enttec_pro">ENTTEC DMX USB Pro / DMXking</option>
+                        <option value="usb_open_dmx">Open DMX USB / FTDI RS-485</option>
+                      </select>
                     </label>
-                    <label class="map-field">
-                      <span>Destino IP</span>
-                      <input
-                        class="map-input"
-                        value={universe.target}
-                        oninput={(event) => { universe.target = event.currentTarget.value; }}
-                        onchange={() => void applyConfig()}
-                      />
-                    </label>
+                    {#if universe.transport === 'usb_chauvet'}
+                      <label class="map-field">
+                        <span>Universo Xpress (0–15)</span>
+                        <input
+                          class="num-input"
+                          type="number"
+                          min="0"
+                          max="15"
+                          value={universe.artnet_universe}
+                          onchange={(event) => {
+                            universe.artnet_universe = Math.max(0, Math.min(15, Number(event.currentTarget.value) || 0));
+                            void applyConfig();
+                          }}
+                        />
+                      </label>
+                      <div class="map-field">
+                        <span>Driver ShowXpress</span>
+                        <span class="chip" class:green={!!chauvetXpress?.available} class:yellow={!chauvetXpress?.available}>
+                          {chauvetXpress?.available
+                            ? chauvetXpress.interfaces || 'efk_hardware.dll listo'
+                            : 'Instalá ShowXpress'}
+                        </span>
+                      </div>
+                    {:else if isUsb}
+                      <label class="map-field">
+                        <span>Puerto USB / COM</span>
+                        {#if usbDevices.length > 0}
+                          <select
+                            class="map-select"
+                            value={universe.usb_port ?? ''}
+                            onchange={(event) => {
+                              universe.usb_port = event.currentTarget.value;
+                              void applyConfig();
+                            }}
+                          >
+                            <option value="">— Selecciona un puerto —</option>
+                            {#each usbDevices as dev (dev.port_name)}
+                              <option value={dev.port_name}>{dev.label}</option>
+                            {/each}
+                            {#if universe.usb_port && !usbDevices.some((d) => d.port_name === universe.usb_port)}
+                              <option value={universe.usb_port}>{universe.usb_port} (manual)</option>
+                            {/if}
+                          </select>
+                        {:else}
+                          <input
+                            class="map-input"
+                            placeholder="COM3 o /dev/ttyUSB0"
+                            value={universe.usb_port ?? ''}
+                            oninput={(event) => { universe.usb_port = event.currentTarget.value; }}
+                            onchange={() => void applyConfig()}
+                          />
+                        {/if}
+                      </label>
+                    {:else}
+                      <label class="map-field">
+                        <span>Universo Art-Net</span>
+                        <input
+                          class="num-input"
+                          type="number"
+                          min="0"
+                          max="32767"
+                          value={universe.artnet_universe}
+                          onchange={(event) => {
+                            universe.artnet_universe = Math.max(0, Math.min(32767, Number(event.currentTarget.value) || 0));
+                            void applyConfig();
+                          }}
+                        />
+                      </label>
+                      <label class="map-field">
+                        <span>Destino IP</span>
+                        <input
+                          class="map-input"
+                          value={universe.target}
+                          oninput={(event) => { universe.target = event.currentTarget.value; }}
+                          onchange={() => void applyConfig()}
+                        />
+                      </label>
+                    {/if}
                     <label class="map-check">
                       <input
                         type="checkbox"
@@ -1548,15 +2041,24 @@
                   </div>
                   <div class="ls-universe-status">
                     <span class="chip" class:green={!!universeStatus(universe.id)?.sent && !universeStatus(universe.id)?.error}>
-                      {universeStatus(universe.id)?.sent ?? 0} paquete(s)
+                      {universe.transport === 'usb_chauvet'
+                        ? `Chauvet Xpress U${universe.artnet_universe}`
+                        : isUsb
+                          ? `USB · ${universe.usb_port || 'sin puerto'}`
+                          : `Art-Net U${universe.artnet_universe}`} · {universeStatus(universe.id)?.sent ?? 0} paq.
                     </span>
                     {#if universeStatus(universe.id)?.error}
-                      <span class="chip yellow" title={universeStatus(universe.id)?.error ?? ''}>Error de envío</span>
+                      <span class="chip yellow" title={universeStatus(universe.id)?.error ?? ''}>{universeStatus(universe.id)?.error}</span>
                     {/if}
                   </div>
                 </div>
               {/each}
             </div>
+            {#if show.universes.some((u) => u.transport === 'usb_chauvet')}
+              <p class="hint" style="margin-top:8px;">
+                Chauvet DJ Xpress: OSVJ carga dinámicamente <code>efk_hardware.dll</code> desde tu instalación de Chauvet ShowXpress (sin necesidad de tener ShowXpress abierto) para enviar DMX512 directo por WinUSB / FTDI a Xpress 100, 512, 512S y 512 Plus.
+              </p>
+            {/if}
           </div>
 
           <div class="panel ls-panel">
@@ -1977,18 +2479,192 @@
       <footer class="resource-bar">
         <span class="res-status">
           <span class="dot" class:green={show.output_enabled && !show.blackout}></span>
-          {show.output_enabled ? (show.blackout ? 'Salida en negro' : 'Art-Net activo') : 'Salida Art-Net desactivada'}
+          {show.output_enabled ? (show.blackout ? 'Salida en negro' : 'Salida DMX activa') : 'Salida DMX desactivada'}
         </span>
         <span class="res-spacer"></span>
         {#each status as st (st.id)}
-          <span class="res-item" title={st.error ?? st.target}>
-            {st.name}: U{st.artnet_universe} · {st.sent} paq.
+          <span class="res-item" title={st.error ?? (isUsbTransport(st.transport) ? st.usb_port : st.target)}>
+            {st.name}: {isUsbTransport(st.transport) ? `USB ${st.usb_port || '—'}` : `U${st.artnet_universe}`} · {st.sent} paq.
           </span>
         {/each}
         <span class="chip purple">{show.fixtures.length} fixture(s)</span>
       </footer>
     {/if}
   </div>
+
+  {#if fixtureCtxMenu && show}
+    {@const fx = ctxFixture()}
+    {#if fx}
+      {@const pl = ctxPlacement(fx.id)}
+      <div
+        class="ls-ctx-backdrop"
+        role="presentation"
+        onclick={closeFixtureContextMenu}
+        oncontextmenu={(e) => { e.preventDefault(); closeFixtureContextMenu(); }}
+      ></div>
+      <div
+        class="ls-ctx-menu"
+        style={`left:${fixtureCtxMenu.x}px; top:${fixtureCtxMenu.y}px;`}
+        role="dialog"
+        aria-label={`Opciones DMX de ${fx.name}`}
+      >
+        <div class="ls-ctx-head">
+          <div>
+            <strong>{fx.name}</strong>
+            <small>{profileById(fx.profile_id)?.name ?? fx.profile_id} · {channelsFor(fx)} canales</small>
+          </div>
+          <button class="mini-btn" onclick={closeFixtureContextMenu} title="Cerrar">×</button>
+        </div>
+
+        <div class="ls-ctx-body">
+          <label class="map-field">
+            <span>Universo DMX</span>
+            <select
+              class="map-select"
+              value={fx.universe_id}
+              onchange={(e) => {
+                fx.universe_id = e.currentTarget.value;
+                void applyConfig();
+              }}
+            >
+              {#each show.universes as u, idx (u.id)}
+                <option value={u.id}>
+                  U{idx + 1} · {u.name} ({isUsbTransport(u.transport) ? `USB ${u.usb_port || 'sin puerto'}` : `Art-Net ${u.artnet_universe}`})
+                </option>
+              {/each}
+            </select>
+          </label>
+
+          <div class="ls-ctx-addr-row">
+            <label class="map-field" style="flex:1">
+              <span>Dirección DMX (1–{Math.max(1, 513 - channelsFor(fx))})</span>
+              <input
+                class="num-input"
+                type="number"
+                min="1"
+                max={Math.max(1, 513 - channelsFor(fx))}
+                value={fx.address}
+                onchange={(e) => {
+                  fx.address = Math.max(
+                    1,
+                    Math.min(513 - channelsFor(fx), Number(e.currentTarget.value) || 1),
+                  );
+                  void applyConfig();
+                }}
+              />
+            </label>
+            <button class="mini-pill" onclick={() => autoAssignFreeAddress(fx)} title="Asignar primera dirección libre en este universo">
+              Libre
+            </button>
+          </div>
+
+          <label class="map-field">
+            <span>Grupo</span>
+            <input
+              class="map-input"
+              value={fx.group}
+              placeholder="Ej. Truss, Piso, Chauvet"
+              oninput={(e) => { fx.group = e.currentTarget.value; }}
+              onchange={() => void applyConfig()}
+            />
+          </label>
+
+          <div class="ls-ctx-checks">
+            <label class="map-check">
+              <input
+                type="checkbox"
+                checked={fx.invert_pan}
+                onchange={(e) => { fx.invert_pan = e.currentTarget.checked; void applyConfig(); }}
+              />
+              Invertir Pan
+            </label>
+            <label class="map-check">
+              <input
+                type="checkbox"
+                checked={fx.invert_tilt}
+                onchange={(e) => { fx.invert_tilt = e.currentTarget.checked; void applyConfig(); }}
+              />
+              Invertir Tilt
+            </label>
+          </div>
+
+          <div class="ls-ctx-sep"></div>
+
+          <label class="map-field">
+            <span>Montaje en escenario 3D</span>
+            <select
+              class="map-select"
+              value={pl.mount}
+              onchange={(e) => {
+                const mount = e.currentTarget.value as FixtureMount;
+                const y = mount === 'floor' ? 0.28 : mount === 'totem' ? 2.4 : Math.max(2.5, pl.y);
+                placeFixtureOnStage(fx.id, { ...pl, mount, y });
+              }}
+            >
+              <option value="hanging">Colgado en Truss</option>
+              <option value="floor">Piso / Escenario</option>
+              <option value="totem">Sobre Tótem</option>
+            </select>
+          </label>
+
+          <div class="ls-truss-grid-3">
+            <label class="map-field">
+              <span>X (m)</span>
+              <input
+                class="num-input"
+                type="number"
+                min="-10"
+                max="10"
+                step="0.2"
+                value={pl.x}
+                onchange={(e) => placeFixtureOnStage(fx.id, { ...pl, x: clampCoord(Number(e.currentTarget.value) || 0, -10, 10) })}
+              />
+            </label>
+            <label class="map-field">
+              <span>Y (m)</span>
+              <input
+                class="num-input"
+                type="number"
+                min="0.2"
+                max="10"
+                step="0.2"
+                value={pl.y}
+                onchange={(e) => placeFixtureOnStage(fx.id, { ...pl, y: clampCoord(Number(e.currentTarget.value) || 0.28, 0.28, 10) })}
+              />
+            </label>
+            <label class="map-field">
+              <span>Z (m)</span>
+              <input
+                class="num-input"
+                type="number"
+                min="-8"
+                max="6"
+                step="0.2"
+                value={pl.z}
+                onchange={(e) => placeFixtureOnStage(fx.id, { ...pl, z: clampCoord(Number(e.currentTarget.value) || -2.2, -8, 6) })}
+              />
+            </label>
+          </div>
+
+          <div class="ls-ctx-actions">
+            <button
+              class="pill ghost"
+              onclick={() => { clearFixturePlacement(fx.id); closeFixtureContextMenu(); }}
+              title="Volver a posición automática en escenario"
+            >
+              Reset 3D
+            </button>
+            <button
+              class="pill danger"
+              onclick={() => { removeFixture(fx.id); clearFixturePlacement(fx.id); closeFixtureContextMenu(); }}
+            >
+              Eliminar luz
+            </button>
+          </div>
+        </div>
+      </div>
+    {/if}
+  {/if}
 
   {#if midiModalOpen}
     <MidiModal snapshot={midiSnap} onClose={() => (midiModalOpen = false)} />
@@ -1997,3 +2673,175 @@
     <div class="toast">{toast}</div>
   {/if}
 </div>
+
+<style>
+  .ls-stage3d-layout {
+    display: grid;
+    grid-template-columns: 330px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 980px) {
+    .ls-stage3d-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+  .ls-stage3d-side {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ls-stage3d-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .ls-truss-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ls-truss-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .ls-truss-grid-3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+  }
+  .ls-truss-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+    max-height: 170px;
+    overflow-y: auto;
+  }
+  .ls-truss-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+  }
+  .ls-truss-item strong {
+    display: block;
+    font-size: 12px;
+  }
+  .ls-truss-item small {
+    font-size: 10.5px;
+    color: var(--text-muted, rgba(226, 232, 240, 0.65));
+  }
+  .ls-draggable-fixtures {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+  .ls-drag-fixture {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(167, 139, 250, 0.22);
+    cursor: grab;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .ls-drag-fixture:hover {
+    border-color: rgba(56, 189, 248, 0.65);
+    background: rgba(30, 41, 59, 0.72);
+  }
+  .ls-drag-fixture:active {
+    cursor: grabbing;
+  }
+  .ls-drag-fixture-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ls-drag-fixture-main strong {
+    display: block;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ls-drag-fixture-main small {
+    display: block;
+    font-size: 10.5px;
+    color: var(--text-muted, rgba(226, 232, 240, 0.65));
+  }
+  .ls-ctx-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 940;
+  }
+  .ls-ctx-menu {
+    position: fixed;
+    z-index: 950;
+    width: 300px;
+    background: var(--bg-elevated, #141024);
+    border: 1px solid rgba(167, 139, 250, 0.42);
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    backdrop-filter: blur(18px);
+  }
+  .ls-ctx-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  .ls-ctx-head strong {
+    display: block;
+    font-size: 13px;
+  }
+  .ls-ctx-head small {
+    display: block;
+    font-size: 11px;
+    color: var(--text-muted, rgba(226, 232, 240, 0.65));
+  }
+  .ls-ctx-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ls-ctx-addr-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .ls-ctx-checks {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .ls-ctx-sep {
+    height: 1px;
+    background: rgba(148, 163, 184, 0.16);
+    margin: 2px 0;
+  }
+  .ls-ctx-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 4px;
+  }
+</style>

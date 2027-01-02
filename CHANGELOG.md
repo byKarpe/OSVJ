@@ -1,5 +1,21 @@
 # Changelog — OpenSource VJ (OSVJ)
 
+## v1.2.0 (LightShow 3D Stage Designer, Chauvet DJ Xpress USB DMX y Multiplataforma)
+
+### Diseñador de Escenario 3D en LightShow (`Escenario 3D`)
+- **Constructor de Truss por metros (opcional y configurable antes de añadir):** creá puentes horizontales, torres/tótems verticales, arcos 3D y cabinas DJ indicando largo, altura, posición `X/Z` y rotación `Y` en metros, más presets rápidos (`Club 8m`, `Festival`, `Tótems Chauvet`, `Vacío`).
+- **Drag-and-drop de fixtures al escenario 3D:** arrastrá fixtures ya parcheados directo al escenario con **Imán a Truss (Snap)** opcional y mové luces colocadas arrastrándolas en 3D.
+- **Menú contextual DMX con clic derecho sobre cualquier móvil / luz 3D:** cambiá **Universo DMX**, **Dirección DMX** (`1–512` + botón automático **`Libre`**), **Grupo**, **Invertir Pan / Tilt**, **Montaje 3D** (`Colgado`, `Piso`, `Tótem`) y coordenadas finas `X / Y / Z (m)` con sincronización instantánea al motor Rust.
+
+### Soporte USB DMX Multi-Protocolo + Chauvet DJ Xpress Nativo
+- **Driver dinámico Chauvet DJ Xpress (`efk_hardware.dll`):** soporte directo para **Chauvet DJ Xpress 100 / 512 / 512S / 512 Plus / 1024** cargando dinámicamente `efk_hardware.dll` desde la instalación de ShowXpress (hasta 16 universos simultáneos sin tener ShowXpress abierto, con codificación exacta del búfer `EFK_send_dmx`).
+- **ENTTEC DMX USB Pro / DMXking ultraDMX** y **Open DMX USB / FTDI RS-485** (250.000 baudios 8N2 con pulso *BREAK* + *MAB*) con detección automática de puertos `COM*` / `/dev/ttyUSB*` / `/dev/cu.*` por universo.
+- **Catálogo Chauvet DJ / Chauvet Pro:** 10 nuevos perfiles integrados (`Intimidator Spot 260 / 375Z / 160 ILS`, `Beam 140SR`, `GigBAR Move+ILS`, `SlimPAR Pro H`, `COLORband PiX-M`, `Hurricane Haze 4D`, `Rogue R2X Wash`, `Maverick MK2 Spot`), salida real de canales **Ámbar** y **UV**, y presets `Chauvet Totem Pista` e `ILS`.
+
+### Deploy Multiplataforma y Rustyard (Display en Inglés)
+- **Builds automatizados para Windows x64 (`OSVJ-1.2.0-win64.zip`), Linux (`.deb`, `.rpm`, `.AppImage`) y macOS (`aarch64` Apple Silicon + `x86_64` Intel `.dmg`)**.
+- **Display completo en inglés para Rustyard ([README.en.md](README.en.md))** y manifiesto actualizado ([docs/rustyard-osvj.toml](docs/rustyard-osvj.toml)).
+
 ## v1.0.0-beta.1 (1.0 Beta — La Navaja Suiza para Trabajar en Vivo)
 
 > **Nota del proyecto:** Estamos construyendo una **navaja suiza open-source y gratuita** con todo lo necesario para trabajar en vivo — visuales, mapeo LED, iluminación DMX en 3D, MIDI, capturadoras, NDI, RTMP y cámaras móviles en un solo programa.

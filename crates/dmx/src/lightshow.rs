@@ -7,6 +7,8 @@
 //! canales DMX de 512 por universo y enviarlos por Art-Net. La interfaz no
 //! calcula DMX: solo elige pads y edita el parcheo.
 
+use crate::chauvet_xpress::{ChauvetXpressBridge, ChauvetXpressStatus};
+use crate::usb_dmx::{UsbDmxProtocol, UsbDmxSender};
 use crate::{UNIVERSE_CHANNELS, UniverseSender};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -175,10 +177,16 @@ impl FixtureProfile {
 #[must_use]
 pub fn builtin_profiles() -> Vec<FixtureProfile> {
     use ChannelFunction::{
-        Blue, ColorWheel, Dimmer, Effect, Focus, Frost, Gobo, Green, Macro, Other, Pan, PanFine,
-        Prism, Red, Speed, Strobe, Tilt, TiltFine, White, Zoom,
+        Amber, Blue, ColorWheel, Dimmer, Effect, Focus, Frost, Gobo, Green, Macro, Other, Pan,
+        PanFine, Prism, Red, Shutter, Speed, Strobe, Tilt, TiltFine, Ultraviolet, White, Zoom,
     };
     let c = ChannelSpec::new;
+    let shutter = |name: &str, open_value: u8, strobe_range: Option<[u8; 2]>| ChannelSpec {
+        name: name.to_owned(),
+        function: Shutter,
+        open_value: Some(open_value),
+        strobe_range,
+    };
 
     vec![
         FixtureProfile::single_mode(
@@ -504,8 +512,8 @@ pub fn builtin_profiles() -> Vec<FixtureProfile> {
                 c("Verde", Green),
                 c("Azul", Blue),
                 c("Blanco", White),
-                c("Ámbar", ChannelFunction::Amber),
-                c("Ultravioleta", ChannelFunction::Ultraviolet),
+                c("Ámbar", Amber),
+                c("Ultravioleta", Ultraviolet),
                 c("Strobe", Strobe),
                 c("Macro", Macro),
             ],
@@ -661,6 +669,228 @@ pub fn builtin_profiles() -> Vec<FixtureProfile> {
                 c("Rotación Motor", Speed),
             ],
             "Integrado · FreeStyler",
+        ),
+        // ==================== Chauvet DJ & Chauvet Professional ====================
+        FixtureProfile::single_mode(
+            "builtin:chauvet_intimidator_spot_260",
+            "Chauvet DJ",
+            "Intimidator Spot 260 14CH",
+            "Moving Head",
+            "14 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fino", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Pan/Tilt Speed", Speed),
+                c("Rueda de color", ColorWheel),
+                c("Gobo", Gobo),
+                c("Rotación Gobo", Effect),
+                c("Prisma", Prism),
+                c("Enfoque", Focus),
+                c("Dimmer", Dimmer),
+                shutter("Shutter / Strobe", 7, Some([8, 215])),
+                c("Función / Totem", Macro),
+                c("Macro Movimiento", Other),
+            ],
+            "Integrado · Chauvet DJ",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_intimidator_spot_375z",
+            "Chauvet DJ",
+            "Intimidator Spot 375Z IRC 15CH",
+            "Moving Head",
+            "15 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fino", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Pan/Tilt Speed", Speed),
+                c("Rueda de color", ColorWheel),
+                c("Gobo", Gobo),
+                c("Rotación Gobo", Effect),
+                c("Prisma", Prism),
+                c("Enfoque", Focus),
+                c("Zoom", Zoom),
+                c("Dimmer", Dimmer),
+                shutter("Shutter / Strobe", 7, Some([8, 215])),
+                c("Función / Totem", Macro),
+                c("Macro Movimiento", Other),
+            ],
+            "Integrado · Chauvet DJ",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_intimidator_spot_160_ils",
+            "Chauvet DJ",
+            "Intimidator Spot 160 ILS 11CH",
+            "Moving Head",
+            "11 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fino", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Pan/Tilt Speed", Speed),
+                c("Rueda de color", ColorWheel),
+                c("Gobo", Gobo),
+                c("Dimmer", Dimmer),
+                shutter("Shutter / Strobe", 7, Some([8, 215])),
+                c("Función / Totem", Macro),
+                c("ILS Macro", Other),
+            ],
+            "Integrado · Chauvet DJ ILS",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_intimidator_beam_140sr",
+            "Chauvet DJ",
+            "Intimidator Beam 140SR 14CH",
+            "Beam",
+            "14 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fino", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Pan/Tilt Speed", Speed),
+                c("Rueda de color", ColorWheel),
+                shutter("Shutter / Strobe", 7, Some([8, 215])),
+                c("Dimmer", Dimmer),
+                c("Gobo", Gobo),
+                c("Prisma", Prism),
+                c("Rotación Prisma", Effect),
+                c("Frost", Frost),
+                c("Enfoque", Focus),
+                c("Función / Totem", Macro),
+            ],
+            "Integrado · Chauvet DJ",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_gigbar_move_ils",
+            "Chauvet DJ",
+            "GigBAR Move + ILS 11CH",
+            "Effect",
+            "11 canales",
+            vec![
+                c("Modo ILS", Macro),
+                c("Dimmer General", Dimmer),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Ultravioleta", Ultraviolet),
+                c("Strobe", Strobe),
+                c("Pan Moving", Pan),
+                c("Tilt Moving", Tilt),
+                c("Velocidad", Speed),
+            ],
+            "Integrado · Chauvet DJ ILS",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_slimpar_pro_h",
+            "Chauvet DJ",
+            "SlimPAR Pro H USB 12CH (RGBAW+UV)",
+            "PAR",
+            "12 canales",
+            vec![
+                c("Dimmer", Dimmer),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Ámbar", Amber),
+                c("Blanco", White),
+                c("Ultravioleta", Ultraviolet),
+                c("Strobe", Strobe),
+                c("Macro Color", ColorWheel),
+                c("Programa Auto", Macro),
+                c("Velocidad Auto", Speed),
+                c("Curva Dimmer", Other),
+            ],
+            "Integrado · Chauvet DJ",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_colorband_pix_m",
+            "Chauvet DJ",
+            "COLORband PiX-M USB 10CH",
+            "LED Bar",
+            "10 canales",
+            vec![
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Velocidad Tilt", Speed),
+                c("Dimmer", Dimmer),
+                c("Strobe", Strobe),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Programa", Macro),
+                c("Velocidad Programa", Effect),
+            ],
+            "Integrado · Chauvet DJ",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_hurricane_haze_4d",
+            "Chauvet DJ",
+            "Hurricane Haze 4D 2CH",
+            "Hazer / Smoke",
+            "2 canales",
+            vec![c("Salida Humo", Dimmer), c("Ventilador", Speed)],
+            "Integrado · Chauvet DJ",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_rogue_r2x_wash",
+            "Chauvet Professional",
+            "Rogue R2X Wash 15CH",
+            "Wash",
+            "15 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fino", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Pan/Tilt Speed", Speed),
+                c("Dimmer", Dimmer),
+                shutter("Shutter / Strobe", 19, Some([20, 245])),
+                c("Rojo", Red),
+                c("Verde", Green),
+                c("Azul", Blue),
+                c("Blanco", White),
+                c("Macro Color", ColorWheel),
+                c("Zoom", Zoom),
+                c("Control", Macro),
+                c("Curva", Other),
+            ],
+            "Integrado · Chauvet Pro",
+        ),
+        FixtureProfile::single_mode(
+            "builtin:chauvet_maverick_mk2_spot",
+            "Chauvet Professional",
+            "Maverick MK2 Spot 20CH",
+            "Moving Head",
+            "20 canales",
+            vec![
+                c("Pan", Pan),
+                c("Pan fino", PanFine),
+                c("Tilt", Tilt),
+                c("Tilt fino", TiltFine),
+                c("Pan/Tilt Speed", Speed),
+                c("Dimmer", Dimmer),
+                shutter("Shutter / Strobe", 7, Some([8, 215])),
+                c("Rueda de color", ColorWheel),
+                c("Rojo / Cian", Red),
+                c("Verde / Magenta", Green),
+                c("Azul / Amarillo", Blue),
+                c("Gobo 1", Gobo),
+                c("Rotación Gobo", Effect),
+                c("Prisma", Prism),
+                c("Enfoque", Focus),
+                c("Zoom", Zoom),
+                c("Frost", Frost),
+                c("Macro", Macro),
+                c("Iris", Other),
+                c("Control", Other),
+            ],
+            "Integrado · Chauvet Pro",
         ),
     ]
 }
@@ -1101,6 +1331,9 @@ pub fn movement_pads() -> Vec<PadInfo> {
         ("mov.flyout", "Flyout Escenario"),
         ("mov.cross_x", "Cruce en X"),
         ("mov.crowd_scan", "Escaneo Pista"),
+        // Presets Chauvet DJ (Totem Mode e ILS)
+        ("mov.chauvet_totem", "Chauvet Totem Pista"),
+        ("mov.chauvet_ils_sync", "Chauvet ILS Sync"),
     ];
     entries
         .into_iter()
@@ -1157,6 +1390,10 @@ pub fn effect_pads() -> Vec<PadInfo> {
         ("fx.random_spark", "Chispa Aleatoria"),
         ("fx.uv_rave", "Rave UV / Neón"),
         ("fx.strobe_color", "Strobe Color"),
+        // Presets Chauvet ILS (Instant Light Shows)
+        ("fx.chauvet_ils_party", "Chauvet ILS Fiesta"),
+        ("fx.chauvet_ils_warm", "Chauvet ILS Ámbar"),
+        ("fx.chauvet_ils_uv", "Chauvet ILS UV+Strobe"),
     ] {
         pads.push(PadInfo {
             id: id.to_owned(),
@@ -1212,11 +1449,22 @@ pub struct UniverseConfig {
     pub name: String,
     /// Número de universo Art-Net (0..32767).
     pub artnet_universe: u16,
-    /// Destino IP o IP:puerto.
+    /// Destino IP o IP:puerto (para Art-Net).
+    #[serde(default)]
     pub target: String,
-    /// Enviar este universo por Art-Net.
+    /// Transporte de salida: `artnet`, `usb_chauvet`, `usb_enttec_pro` o `usb_open_dmx`.
+    #[serde(default = "default_transport")]
+    pub transport: String,
+    /// Puerto USB/serie (`COM3`, `/dev/ttyUSB0`, `/dev/cu.usbserial-...`) cuando usa USB DMX.
+    #[serde(default)]
+    pub usb_port: String,
+    /// Enviar este universo por red o USB.
     #[serde(default = "yes")]
     pub enabled: bool,
+}
+
+fn default_transport() -> String {
+    "artnet".to_owned()
 }
 
 fn yes() -> bool {
@@ -1348,6 +1596,8 @@ fn default_universes() -> Vec<UniverseConfig> {
         name: "Universo 1".to_owned(),
         artnet_universe: 0,
         target: "127.0.0.1".to_owned(),
+        transport: default_transport(),
+        usb_port: String::new(),
         enabled: true,
     }]
 }
@@ -1408,18 +1658,21 @@ impl LightShow {
             if !universe_ids.insert(universe.id.as_str()) {
                 return Err(format!("Universo duplicado: {}", universe.name));
             }
-            if universe.artnet_universe > 0x7FFF {
-                return Err(format!(
-                    "El universo Art-Net de «{}» debe estar entre 0 y 32767",
-                    universe.name
-                ));
-            }
-            let target = universe.target.trim();
-            if target.is_empty() {
-                return Err(format!(
-                    "El universo «{}» no tiene dirección de destino",
-                    universe.name
-                ));
+            let is_usb = UsbDmxProtocol::from_transport(&universe.transport).is_some();
+            if !is_usb {
+                if universe.artnet_universe > 0x7FFF {
+                    return Err(format!(
+                        "El universo Art-Net de «{}» debe estar entre 0 y 32767",
+                        universe.name
+                    ));
+                }
+                let target = universe.target.trim();
+                if target.is_empty() {
+                    return Err(format!(
+                        "El universo «{}» no tiene dirección de destino",
+                        universe.name
+                    ));
+                }
             }
         }
         let mut fixture_ids = HashSet::new();
@@ -1518,11 +1771,15 @@ pub struct UniverseStatus {
     pub name: String,
     /// Universo Art-Net.
     pub artnet_universe: u16,
-    /// Destino configurado.
+    /// Destino IP configurado.
     pub target: String,
+    /// Transporte de salida (`artnet`, `usb_chauvet`, `usb_enttec_pro`, `usb_open_dmx`).
+    pub transport: String,
+    /// Puerto USB/serie configurado.
+    pub usb_port: String,
     /// Habilitado.
     pub enabled: bool,
-    /// Paquetes Art-Net enviados.
+    /// Paquetes DMX enviados.
     pub sent: u64,
     /// Último error de envío.
     pub error: Option<String>,
@@ -1760,6 +2017,50 @@ fn base_effect(id: &str, t: f32, speed: f32, bpm: f32, phase: f32) -> Look {
                 wheel,
                 dimmer: dim,
                 strobe: 0.0,
+            }
+        }
+        "fx.chauvet_ils_party" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed + phase * 0.5).rem_euclid(4.0);
+            let (r, g, b, wheel) = match beat.floor() as i32 {
+                0 => (255, 40, 0, 32),
+                1 => (0, 220, 255, 160),
+                2 => (255, 0, 210, 224),
+                _ => (60, 255, 60, 128),
+            };
+            let dim = 0.55 + 0.45 * (1.0 - beat.fract()).powf(1.5);
+            Look {
+                r,
+                g,
+                b,
+                w: 0,
+                wheel,
+                dimmer: dim,
+                strobe: 0.0,
+            }
+        }
+        "fx.chauvet_ils_warm" => {
+            let wave = 0.65 + 0.35 * (t * speed * 1.4 + phase * 2.0).sin();
+            Look {
+                r: 255,
+                g: 145,
+                b: 25,
+                w: 140,
+                wheel: 64,
+                dimmer: wave.clamp(0.2, 1.0),
+                strobe: 0.0,
+            }
+        }
+        "fx.chauvet_ils_uv" => {
+            let beat = (t * (bpm.max(40.0) / 60.0) * speed * 2.0).rem_euclid(4.0);
+            let hit = beat < 0.28;
+            Look {
+                r: if hit { 255 } else { 110 },
+                g: if hit { 255 } else { 0 },
+                b: 255,
+                w: if hit { 255 } else { 0 },
+                wheel: 210,
+                dimmer: 1.0,
+                strobe: if hit { 0.85 } else { 0.0 },
             }
         }
         "fx.strobe_color" => {
@@ -2109,6 +2410,17 @@ fn movement_pose(id: &str, t: f32, speed: f32, size: f32, phase: f32) -> (f32, f
             let tilt = 0.62 + amp * 0.22 * (theta * 2.0).sin();
             (pan, tilt)
         }
+        "mov.chauvet_totem" => {
+            // Modo Totem Chauvet: mantiene los haces estrictamente sobre la pista de baile
+            let pan = (0.5 + amp * 0.55 * theta.sin()).clamp(0.24, 0.76);
+            let tilt = (0.74 + amp * 0.35 * (theta * 1.5).cos()).clamp(0.54, 0.94);
+            (pan, tilt)
+        }
+        "mov.chauvet_ils_sync" => {
+            let pan = 0.5 + amp * 0.78 * (theta + phase * 0.5).sin();
+            let tilt = 0.52 + amp * 0.48 * (theta * 2.0 + phase * 0.5).cos();
+            (pan, tilt)
+        }
         _ => (0.5, 0.5),
     };
     (pan.clamp(0.01, 0.99), tilt.clamp(0.01, 0.99))
@@ -2331,7 +2643,16 @@ fn apply_fixture(
             ChannelFunction::Green => scale_color(g),
             ChannelFunction::Blue => scale_color(b),
             ChannelFunction::White => scale_color(w),
-            ChannelFunction::Amber | ChannelFunction::Ultraviolet => 0,
+            ChannelFunction::Amber => {
+                // Alimenta canal Ámbar en fixtures RGBAW+UV (ej. Chauvet SlimPAR Pro H)
+                let warm = r.min(g.saturating_mul(2)).saturating_sub(b);
+                scale_color(warm)
+            }
+            ChannelFunction::Ultraviolet => {
+                // Alimenta canal UV en tonos violeta / azul profundo
+                let uv = b.min(r.saturating_mul(2)).saturating_sub(g);
+                scale_color(uv)
+            }
             ChannelFunction::ColorWheel => look.wheel,
             ChannelFunction::Gobo | ChannelFunction::Prism | ChannelFunction::Frost => 0,
             ChannelFunction::Focus | ChannelFunction::Zoom => 128,
@@ -2347,6 +2668,8 @@ pub struct LightShowController {
     show: LightShow,
     builtins: Vec<FixtureProfile>,
     senders: HashMap<String, UniverseSender>,
+    usb_senders: HashMap<String, UsbDmxSender>,
+    chauvet_xpress: ChauvetXpressBridge,
     path: Option<PathBuf>,
     started: Instant,
     last_output: Instant,
@@ -2365,6 +2688,8 @@ impl LightShowController {
             show,
             builtins: builtin_profiles(),
             senders: HashMap::new(),
+            usb_senders: HashMap::new(),
+            chauvet_xpress: ChauvetXpressBridge::new(),
             path,
             started: Instant::now(),
             last_output: Instant::now() - Duration::from_secs(1),
@@ -2372,6 +2697,12 @@ impl LightShowController {
             dirty: false,
             was_enabled: false,
         }
+    }
+
+    /// Estado actual del puente nativo Chauvet DJ Xpress (`efk_hardware.dll`).
+    #[must_use]
+    pub fn chauvet_xpress_status(&self) -> ChauvetXpressStatus {
+        self.chauvet_xpress.status()
     }
 
     /// Carga el show desde disco o devuelve el show por defecto.
@@ -2556,15 +2887,38 @@ impl LightShowController {
             .universes
             .iter()
             .map(|universe| {
-                let sender = self.senders.get(&universe.id);
+                let (sent, error) = if universe.transport == "usb_chauvet" {
+                    (
+                        self.chauvet_xpress.sent(),
+                        self.chauvet_xpress.error().map(str::to_owned),
+                    )
+                } else if UsbDmxProtocol::from_transport(&universe.transport).is_some() {
+                    let sender = self.usb_senders.get(&universe.id);
+                    (
+                        sender.map_or(0, UsbDmxSender::sent),
+                        sender.and_then(|s| s.error().map(str::to_owned)),
+                    )
+                } else {
+                    let sender = self.senders.get(&universe.id);
+                    (
+                        sender.map_or(0, UniverseSender::sent),
+                        sender.and_then(|s| s.error().map(str::to_owned)),
+                    )
+                };
                 UniverseStatus {
                     id: universe.id.clone(),
                     name: universe.name.clone(),
                     artnet_universe: universe.artnet_universe,
                     target: universe.target.clone(),
+                    transport: if universe.transport.is_empty() {
+                        default_transport()
+                    } else {
+                        universe.transport.clone()
+                    },
+                    usb_port: universe.usb_port.clone(),
                     enabled: universe.enabled,
-                    sent: sender.map_or(0, UniverseSender::sent),
-                    error: sender.and_then(|s| s.error().map(str::to_owned)),
+                    sent,
+                    error,
                 }
             })
             .collect()
@@ -2658,7 +3012,7 @@ impl LightShowController {
         buffers
     }
 
-    /// Avanza animaciones y envía Art-Net a unos 30-35 fps.
+    /// Avanza animaciones y envía Art-Net o USB DMX a unos 30-35 fps.
     pub fn tick(&mut self, now: Instant) {
         if !self.show.output_enabled {
             if self.was_enabled {
@@ -2667,7 +3021,11 @@ impl LightShowController {
                     if let Some(sender) = self.senders.get_mut(&universe.id) {
                         let _ = sender.update(&zero);
                     }
+                    if let Some(usb_sender) = self.usb_senders.get_mut(&universe.id) {
+                        let _ = usb_sender.update(&zero);
+                    }
                 }
+                self.chauvet_xpress.blackout_all();
                 self.was_enabled = false;
             }
             return;
@@ -2678,16 +3036,37 @@ impl LightShowController {
         self.last_output = now;
         self.was_enabled = true;
         let buffers = self.compute_universes(now);
+        let mut chauvet_used = false;
         for (index, universe) in self.show.universes.iter().enumerate() {
             if !universe.enabled {
                 continue;
             }
-            let sender = self.senders.entry(universe.id.clone()).or_default();
-            if let Err(err) = sender.configure(&universe.target, universe.artnet_universe) {
-                log::warn!("{err}");
-                continue;
+            if universe.transport == "usb_chauvet" {
+                self.senders.remove(&universe.id);
+                self.usb_senders.remove(&universe.id);
+                self.chauvet_xpress
+                    .stage_universe(usize::from(universe.artnet_universe), &buffers[index]);
+                chauvet_used = true;
+            } else if let Some(usb_proto) = UsbDmxProtocol::from_transport(&universe.transport) {
+                self.senders.remove(&universe.id);
+                let usb_sender = self.usb_senders.entry(universe.id.clone()).or_default();
+                if let Err(err) = usb_sender.configure(&universe.usb_port, usb_proto) {
+                    log::warn!("{err}");
+                    continue;
+                }
+                usb_sender.update(&buffers[index]);
+            } else {
+                self.usb_senders.remove(&universe.id);
+                let sender = self.senders.entry(universe.id.clone()).or_default();
+                if let Err(err) = sender.configure(&universe.target, universe.artnet_universe) {
+                    log::warn!("{err}");
+                    continue;
+                }
+                sender.update(&buffers[index]);
             }
-            sender.update(&buffers[index]);
+        }
+        if chauvet_used {
+            self.chauvet_xpress.flush();
         }
     }
 
@@ -2949,5 +3328,44 @@ mod tests {
         let black = controller.live_fixture_states(now);
         assert_eq!(black[0].dimmer, 0.0);
         assert_eq!(black[1].dimmer, 0.0);
+    }
+
+    #[test]
+    fn chauvet_profiles_and_amber_uv_channels_work() {
+        let profiles = builtin_profiles();
+        assert!(
+            profiles
+                .iter()
+                .any(|p| p.id == "builtin:chauvet_intimidator_spot_260")
+        );
+        assert!(
+            profiles
+                .iter()
+                .any(|p| p.id == "builtin:chauvet_slimpar_pro_h")
+        );
+        let mut show = LightShow::default();
+        show.fixtures.push(PatchedFixture {
+            id: "c1".to_owned(),
+            name: "SlimPAR".to_owned(),
+            profile_id: "builtin:chauvet_slimpar_pro_h".to_owned(),
+            mode_index: 0,
+            universe_id: "u1".to_owned(),
+            address: 1,
+            group: "Chauvet".to_owned(),
+            movement: "mov.chauvet_totem".to_owned(),
+            effect: "fx.chauvet_ils_warm".to_owned(),
+            invert_pan: false,
+            invert_tilt: false,
+            level: 1.0,
+        });
+        let controller = LightShowController::new(show, None);
+        let frames = controller.compute_universes(Instant::now() + Duration::from_millis(200));
+        // SlimPAR Pro H 12CH: ch5 (index 4) es Ámbar
+        assert!(frames[0][4] > 0, "canal Ámbar activo en preset cálido");
+        let states = controller.live_fixture_states(Instant::now() + Duration::from_millis(200));
+        assert!(
+            states[0].tilt >= 0.54 && states[0].tilt <= 0.94,
+            "Totem Mode limita tilt a pista"
+        );
     }
 }

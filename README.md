@@ -1,14 +1,14 @@
-# OpenSource VJ · OSVJ (v1.0 Beta)
+# OpenSource VJ · OSVJ (v1.2.0)
 
-**Español** | [English](README.en.md) | [Descargar v1.0 Beta](https://github.com/byKarpe/OSVJ/releases/tag/v1.0.0-beta.1) | [Changelog](CHANGELOG.md)
+**Español** | [English (Rustyard Display)](README.en.md) | [Descargar v1.2.0](https://github.com/byKarpe/OSVJ/releases/tag/v1.2.0) | [Changelog](CHANGELOG.md)
 
-> **La navaja suiza open-source y gratuita para trabajar en vivo:** mezcla audiovisual VJ, conversión y reproducción **DXV3 en GPU**, diseño y mapeo de **pantallas LED**, consola de luces **DMX Art-Net con Visualizador 3D**, control **MIDI nativo Akai / Launchpad**, **capturadoras USB-HDMI**, **NDI**, **RTMP** y **cámara móvil (iPhone Web + Android)** en una sola aplicación construida sobre **Rust + Tauri 2 + Svelte 5**.
+> **La navaja suiza open-source y gratuita para trabajar en vivo:** mezcla audiovisual VJ, conversión y reproducción **DXV3 en GPU**, diseño y mapeo de **pantallas LED**, **Diseñador de Escenario 3D y consola DMX** (**Art-Net + Chauvet DJ Xpress USB + ENTTEC / FTDI**), control **MIDI nativo Akai / Launchpad**, **capturadoras USB-HDMI**, **NDI**, **RTMP** y **cámara móvil (iPhone Web + Android)** en una sola aplicación construida sobre **Rust + Tauri 2 + Svelte 5**.
 
-![Version](https://img.shields.io/badge/Release-v1.0.0--beta.1-8b5cf6)
+![Version](https://img.shields.io/badge/Release-v1.2.0-8b5cf6)
 ![Rust](https://img.shields.io/badge/Rust-1.100+-000000?logo=rust&logoColor=white)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte&logoColor=white)
-![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
+![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/osvj/)
 
 *Proyecto independiente y gratuito (licencia MIT), actualmente en **Beta abierta** en desarrollo activo. No contiene código ni activos propietarios de terceros.*
@@ -25,15 +25,17 @@
 
 ---
 
-## Descarga rápida (Windows x64 Portable)
+## Descarga rápida (Windows, Linux y macOS)
 
-1. Descargá **`OSVJ-1.0.0-beta.1-win64.zip`** desde [GitHub Releases](https://github.com/byKarpe/OSVJ/releases/tag/v1.0.0-beta.1).
-2. Descomprimí la carpeta en tu PC.
-3. Ejecutá **`OSVJ.exe`** (el paquete portable ya incluye `ffmpeg/ffmpeg.exe` listo para convertir DXV3 y recibir RTMP).
+Descargá la última versión desde [**GitHub Releases (v1.2.0)**](https://github.com/byKarpe/OSVJ/releases/tag/v1.2.0) o desde **[Rustyard](https://rustyard.store/apps/osvj/)**:
+
+- **Windows x64 Portable:** `OSVJ-1.2.0-win64.zip` — descomprimí y ejecutá `OSVJ.exe`.
+- **Linux:** `.deb` (Ubuntu/Debian), `.rpm` (Fedora) y `.AppImage` universal.
+- **macOS:** `OSVJ-1.2.0-macos-aarch64.dmg` (Apple Silicon M1–M4) y `OSVJ-1.2.0-macos-x86_64.dmg` (Intel x64).
 
 ---
 
-## Todo lo que incluye OSVJ v1.0 Beta
+## Todo lo que incluye OSVJ v1.2.0
 
 ### 1. Motor GPU DXV3 (Conversión y Reproducción sin Tirones)
 - **Codificador DXV3 por Compute Shader GPU (`wgpu 30` / WGSL)**: comprime bloques **BC1 (DXT1)** y **BC3 (DXT5 con alfa)** en paralelo directamente en tu tarjeta gráfica, con decodificación por hardware (`-hwaccel auto`) y pipeline paralelo.
@@ -63,10 +65,15 @@
 ### 5. Control MIDI Nativo (Akai + Launchpad)
 - **Perfiles nativos Akai** (`APC Mini / mk2`, `APC40 / mkII`, `LPD8 / MPK Mini`) y **Launchpad Genérico 8×8** (Programmer/MK2 y XY) con **LED Feedback** en pads y **MIDI Learn** libre tanto en Estudio como en LightShow.
 
-### 6. LightShow DMX 3D (Art-Net Multiuniverso)
-- **Visualizador 3D interactivo en tiempo real:** cámara orbital 3D (vistas 3D, Frente, Arriba, DJ), layouts físicos (Truss, Piso, Arco, Doble fila), humo volumétrico y selección directa haciendo clic en cada luz.
-- **Orden de luces y secuencias:** reordená fixtures (`◀`/`▶`, `▲`/`▼`) y escenas en el **Cue List** sincronizado al BPM.
-- **24 fixtures integrados + Open Fixture Library + 15 presets de club/fiesta** (Ballyhoo, Abanico, Tilt Drop, Flyout, Cruce en X, Policía, Fuego, Blinder, Rave UV, etc.) + **Freeze**, **TAP BPM**, **Override Buttons** y **Submasters**.
+### 6. LightShow 3D Stage Designer y DMX Multi-Protocolo (Art-Net + USB DMX + Chauvet DJ Xpress)
+- **Diseñador de Escenario 3D (`Escenario 3D`):**
+  - **Constructor de Truss por metros (opcional y configurable antes de añadir):** puentes horizontales, torres/tótems verticales, arcos 3D y cabinas DJ con medidas reales en metros (`largo`, `altura`, `X/Z`, `giro Y`) y presets (`Club 8m`, `Festival`, `Tótems Chauvet`, `Vacío`).
+  - **Drag-and-drop de fixtures + imán a Truss:** arrastrá tus luces parcheadas directo al escenario 3D o movelas arrastrándolas sobre el escenario.
+  - **Menú contextual con clic derecho en cada luz 3D:** cambiá **Universo DMX**, **Dirección DMX** (`1–512` + botón automático **`Libre`**), **Grupo**, **Invertir Pan/Tilt**, **Montaje 3D** y coordenadas `X / Y / Z (m)` al instante.
+- **Salida DMX Multiuniverso (Red + USB):**
+  - **Chauvet DJ Xpress USB (`efk_hardware.dll`):** soporte dinámico nativo para **Chauvet DJ Xpress 100 / 512 / 512S / 512 Plus / 1024** usando la librería instalada de ShowXpress (sin necesidad de tener ShowXpress abierto, hasta 16 universos).
+  - **ENTTEC DMX USB Pro / DMXking**, **Open DMX USB / FTDI RS-485** y **Art-Net UDP Multiuniverso**.
+- **34 fixtures integrados (incluyendo 10 equipos Chauvet DJ / Pro con canales Ámbar y UV) + Open Fixture Library + presets de club y Chauvet Totem / ILS** + **Cue List**, **Freeze**, **TAP BPM**, **Override Buttons** y **Submasters**.
 
 ---
 

@@ -1890,6 +1890,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-kit-sys"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617ee6cf8e3f66f3b4ea67a4058564628cde41901316e19f559e14c7c72c5e7b"
+dependencies = [
+ "core-foundation-sys",
+ "mach2",
+]
+
+[[package]]
 name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2270,6 +2280,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "nix"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "598beaf3cc6fdd9a5dfb1630c2800c7acd31df7aaf0f565796fba2b53ca1af1b"
+dependencies = [
+ "bitflags 1.3.2",
+ "cfg-if",
+ "libc",
 ]
 
 [[package]]
@@ -2791,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-app-shell"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "eframe",
  "image",
@@ -2819,7 +2840,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-audio-engine"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "rodio",
@@ -2828,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-control-midi"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "midir",
@@ -2836,30 +2857,32 @@ dependencies = [
 
 [[package]]
 name = "osvj-control-osc"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "osvj-diagnostics"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "osvj-dmx"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
+ "libloading",
  "log",
  "serde",
  "serde_json",
+ "serialport",
 ]
 
 [[package]]
 name = "osvj-dxv"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "bytemuck",
  "log",
@@ -2870,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-effects"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "osvj-diagnostics",
  "osvj-project-model",
@@ -2882,7 +2905,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-live-inputs"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "futures-util",
  "libloading",
@@ -2898,7 +2921,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-media-library"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "image",
  "log",
@@ -2909,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "osvj-output-mapping"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "osvj-project-model",
  "osvj-render-graph",
@@ -2918,11 +2941,11 @@ dependencies = [
 
 [[package]]
 name = "osvj-plugin-api"
-version = "0.7.0"
+version = "1.2.0"
 
 [[package]]
 name = "osvj-project-format"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "osvj-diagnostics",
@@ -2933,14 +2956,14 @@ dependencies = [
 
 [[package]]
 name = "osvj-project-model"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "osvj-recording"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "osvj-render-graph",
@@ -2949,21 +2972,21 @@ dependencies = [
 
 [[package]]
 name = "osvj-render-graph"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "rayon",
 ]
 
 [[package]]
 name = "osvj-transport"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "osvj-project-model",
 ]
 
 [[package]]
 name = "osvj-video-io"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "osvj-diagnostics",
@@ -3736,6 +3759,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "serialport"
+version = "4.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ba5f8f29aa20853c4e3e85a33ec580eb66be1f057142e77a333834a318bacf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "io-kit-sys",
+ "mach2",
+ "nix",
+ "scopeguard",
+ "unescaper",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4453,6 +4494,15 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "unescaper"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7285e83a80ce76f5e7bce79fa41f68d78ba62d1003cf27bf748ab24413808cf4"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]

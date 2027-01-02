@@ -1,0 +1,24 @@
+name = "OSVJ"
+repository = "https://github.com/byKarpe/OSVJ"
+description = "Free open-source live VJ audiovisual mixer, GPU DXV3 engine, LED wall mapper, and 3D DMX LightShow console (Art-Net, Chauvet DJ Xpress USB, ENTTEC, MIDI, NDI, RTMP, Mobile Cam) built with Rust, Tauri 2 & Svelte 5."
+icon = "https://raw.githubusercontent.com/byKarpe/OSVJ/HEAD/desktop/src-tauri/icons/icon.png"
+category = "media"
+gui = true
+binaries = ["OSVJ"]
+keywords = ["vj", "video mixer", "live visuals", "dxv3", "dmx", "lightshow", "chauvet", "artnet", "led mapping", "midi", "ndi", "rtmp"]
+good_to_know = ["goes-online", "ready-made-parts"]
+
+[install.windows]
+type = "zip"
+asset_pattern = "OSVJ-*-win64.zip"
+arches = ["x86_64"]
+
+[install.macos]
+type = "dmg"
+asset_pattern = "OSVJ-*-macos-{arch}.dmg"
+arches = ["aarch64", "x86_64"]
+
+[install.linux]
+type = "appimage"
+asset_pattern = "*.AppImage"
+arches = ["x86_64"]

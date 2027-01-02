@@ -1994,6 +1994,22 @@ async fn toggle_live_output(
 }
 
 #[tauri::command]
+fn lightshow_list_usb_dmx() -> Vec<osvj_dmx::usb_dmx::UsbDmxDeviceInfo> {
+    osvj_dmx::usb_dmx::list_usb_dmx_devices()
+}
+
+#[tauri::command]
+fn lightshow_chauvet_xpress_status(
+    state: State<'_, LightShowHandle>,
+) -> Result<osvj_dmx::chauvet_xpress::ChauvetXpressStatus, String> {
+    let controller = state
+        .0
+        .lock()
+        .map_err(|_| "Estado de LightShow bloqueado".to_owned())?;
+    Ok(controller.chauvet_xpress_status())
+}
+
+#[tauri::command]
 fn lightshow_apply_config(
     state: State<'_, LightShowHandle>,
     show: LightShow,
@@ -2174,6 +2190,8 @@ fn main() {
             lightshow_snapshot,
             lightshow_status,
             lightshow_preview,
+            lightshow_list_usb_dmx,
+            lightshow_chauvet_xpress_status,
             lightshow_apply_config,
             lightshow_apply_pad,
             lightshow_set_override,
